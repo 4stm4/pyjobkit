@@ -45,6 +45,8 @@ spec:
             {{- if .Values.config.metricsPort }}
             - --metrics-port
             - "{{ .Values.config.metricsPort }}"
+            - --metrics-host
+            - "0.0.0.0"
             {{- end }}
             {{- if .Values.config.enablePlugins }}
             - --enable-plugins

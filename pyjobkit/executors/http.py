@@ -3,20 +3,45 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import time
+from typing import Iterable
+from urllib.parse import urlparse
 from uuid import UUID
 
 import httpx
 
 from ..contracts import ExecContext, Executor
 
+logger = logging.getLogger(__name__)
+
 
 class HttpExecutor(Executor):
     kind = "http"
 
+    def __init__(self, *, allowed_hosts: Iterable[str] | None = None) -> None:
+        self._allowed_hosts = (
+            frozenset(h.lower() for h in allowed_hosts) if allowed_hosts is not None else None
+        )
+        self._warned_unrestricted = False
+
+    def _check_url(self, url: str) -> None:
+        host = (urlparse(url).hostname or "").lower()
+        if self._allowed_hosts is None:
+            if not self._warned_unrestricted:
+                logger.warning(
+                    "HttpExecutor running without allowed_hosts; "
+                    "do not expose enqueue to untrusted callers."
+                )
+                self._warned_unrestricted = True
+            return
+        if host not in self._allowed_hosts:
+            raise PermissionError(f"http host {host!r} is not in the allowlist")
+
     async def run(self, *, job_id: UUID, payload: dict, ctx: ExecContext) -> dict:
         method = payload.get("method", "GET").upper()
         url = payload["url"]
+        self._check_url(url)
         timeout = payload.get("timeout", 30)
         retries = payload.get("retries", 0)
         backoff = payload.get("backoff", 0.5)

@@ -41,6 +41,25 @@ def test_subprocess_allowlist_rejects_unknown_command() -> None:
     asyncio.run(_run())
 
 
+def test_subprocess_allowlist_rejects_env_and_cwd() -> None:
+    async def _run() -> None:
+        executor = SubprocessExecutor(allowed_commands=["echo"])
+        with pytest.raises(PermissionError, match="env"):
+            await executor.run(
+                job_id=uuid4(),
+                payload={"cmd": ["echo", "hi"], "env": {"LD_PRELOAD": "x"}},
+                ctx=_NullCtx(),  # type: ignore[arg-type]
+            )
+        with pytest.raises(PermissionError, match="cwd"):
+            await executor.run(
+                job_id=uuid4(),
+                payload={"cmd": ["echo", "hi"], "cwd": "/tmp"},
+                ctx=_NullCtx(),  # type: ignore[arg-type]
+            )
+
+    asyncio.run(_run())
+
+
 def test_subprocess_allowlist_accepts_known_command() -> None:
     async def _run() -> None:
         executor = SubprocessExecutor(allowed_commands=["echo"])
@@ -148,6 +167,21 @@ def test_webhook_retries_on_5xx_then_succeeds() -> None:
         )
         await client.aclose()
         assert len(attempts) == 3
+
+    asyncio.run(_run())
+
+
+def test_http_executor_allowlist_rejects_unknown_host() -> None:
+    async def _run() -> None:
+        from pyjobkit.executors.http import HttpExecutor
+
+        executor = HttpExecutor(allowed_hosts=["example.com"])
+        with pytest.raises(PermissionError, match="allowlist"):
+            await executor.run(
+                job_id=uuid4(),
+                payload={"url": "https://evil.example/steal"},
+                ctx=_NullCtx(),  # type: ignore[arg-type]
+            )
 
     asyncio.run(_run())
 

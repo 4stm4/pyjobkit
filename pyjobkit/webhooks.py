@@ -32,11 +32,13 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import hmac
+import ipaddress
 import json
 import logging
 import os
 import time
 from typing import Any, Mapping
+from urllib.parse import urlparse
 from uuid import UUID
 
 import httpx
@@ -76,8 +78,29 @@ def normalize_webhooks(webhooks: Mapping[str, str] | None) -> dict[str, str] | N
             raise ValueError(
                 f"webhook URL for {key!r} must be a non-empty string"
             )
-        normalized[key] = url.strip()
+        cleaned = url.strip()
+        _reject_unsafe_webhook_url(cleaned)
+        normalized[key] = cleaned
     return normalized
+
+
+def _reject_unsafe_webhook_url(url: str) -> None:
+    parsed = urlparse(url)
+    if parsed.scheme not in {"http", "https"}:
+        raise ValueError(f"webhook URL must be http(s), got {url!r}")
+    host = (parsed.hostname or "").lower()
+    if not host:
+        raise ValueError(f"webhook URL is missing a host: {url!r}")
+    if host in {"localhost", "metadata.google.internal"} or host.endswith(
+        (".local", ".internal")
+    ):
+        raise ValueError(f"webhook URL host {host!r} is not allowed")
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return
+    if not ip.is_global:
+        raise ValueError(f"webhook URL host {host!r} is not a public address")
 
 
 def _digest(secret: str, payload: bytes) -> str:
@@ -154,6 +177,11 @@ async def fire(
         return
     url = webhooks.get(key)
     if not url:
+        return
+    try:
+        _reject_unsafe_webhook_url(url)
+    except ValueError as exc:
+        logger.warning("refusing webhook delivery to %s: %s", url, exc)
         return
 
     body = {

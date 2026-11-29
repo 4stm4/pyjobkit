@@ -86,6 +86,16 @@ class SubprocessExecutor(Executor):
         cwd = payload.get("cwd")
         shell = isinstance(cmd, str)
         self._check_allowed(cmd)
+        if self._allowed is not None:
+            if env:
+                raise PermissionError(
+                    "subprocess env overrides are not allowed when "
+                    "allowed_commands is set"
+                )
+            if cwd:
+                raise PermissionError(
+                    "subprocess cwd is not allowed when allowed_commands is set"
+                )
         start = time.perf_counter()
         proc: asyncio.subprocess.Process | None = None
         pump_tasks: list[asyncio.Task[None]] = []

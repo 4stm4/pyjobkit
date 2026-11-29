@@ -37,7 +37,7 @@ except Exception:  # pragma: no cover - defensive import guard
     _PROMETHEUS_AVAILABLE = False
 
 
-def start_metrics_server(port: int = 9000, host: str = "0.0.0.0") -> bool:
+def start_metrics_server(port: int = 9000, host: str = "127.0.0.1") -> bool:
     """Start a Prometheus exporter HTTP server in the background.
 
     Returns ``True`` when the server was started, ``False`` when the

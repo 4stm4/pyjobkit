@@ -21,6 +21,15 @@ from pyjobkit.webhooks import (
 from pyjobkit.worker import Worker
 
 
+def test_normalize_webhooks_rejects_localhost_and_non_http() -> None:
+    with pytest.raises(ValueError, match="public"):
+        normalize_webhooks({"complete": "http://127.0.0.1/hook"})
+    with pytest.raises(ValueError, match="http"):
+        normalize_webhooks({"complete": "file:///etc/passwd"})
+    with pytest.raises(ValueError, match="not allowed"):
+        normalize_webhooks({"complete": "http://localhost/hook"})
+
+
 def test_normalize_webhooks_rejects_unknown_key() -> None:
     with pytest.raises(ValueError):
         normalize_webhooks({"on_other": "https://example.com"})

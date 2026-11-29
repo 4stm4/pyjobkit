@@ -285,8 +285,8 @@ def main() -> None:
     )
     parser.add_argument(
         "--metrics-host",
-        default="0.0.0.0",
-        help="Bind address for the Prometheus /metrics server (default: 0.0.0.0)",
+        default="127.0.0.1",
+        help="Bind address for the Prometheus /metrics server (default: 127.0.0.1)",
     )
     parser.add_argument(
         "--once",
