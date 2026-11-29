@@ -285,9 +285,9 @@ class RedisBackend(QueueBackend):
         if expected_version is not None:
             current = await self._client.hget(_job_key(job_id), "version")
             if current is not None and int(current) != expected_version:
-                # Silently no-op on version mismatch to match SQL backend
-                # behaviour where finalization observes a stale version.
-                return
+                raise OptimisticLockError(
+                    f"finish failed for {job_id} due to version mismatch"
+                )
         await self._client.hset(
             _job_key(job_id),
             mapping={"status": status, "result": json.dumps(result)},

@@ -283,13 +283,15 @@ def test_redis_backend_retry_for_unknown_job_is_noop(fake_client: _FakeRedis) ->
     asyncio.run(_run())
 
 
-def test_redis_backend_finish_stale_version_short_circuits(fake_client: _FakeRedis) -> None:
+def test_redis_backend_finish_stale_version_raises(fake_client: _FakeRedis) -> None:
     async def _run() -> None:
+        from pyjobkit.contracts import OptimisticLockError
+
         backend = RedisBackend("redis://fake")
         jid = await backend.enqueue(kind="echo", payload={})
         fake_client.hashes[f"pyjobkit:job:{jid}"]["version"] = "10"
-        # Wrong expected_version -> silent return; status stays queued.
-        await backend.succeed(jid, {"ok": True}, expected_version=1)
+        with pytest.raises(OptimisticLockError):
+            await backend.succeed(jid, {"ok": True}, expected_version=1)
         rec = await backend.get(jid)
         assert rec["status"] == "queued"
 
