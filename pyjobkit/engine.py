@@ -302,15 +302,20 @@ class Engine:
         needs_markers = any(any(k in spec for k in marker_keys) for spec in jobs_list)
         bulk = getattr(self.backend, "enqueue_many", None)
         if not needs_markers and self._router is None and bulk is not None:
+            prepared: list[dict[str, Any]] = []
             for spec in jobs_list:
-                if not KIND_PATTERN.fullmatch(spec.get("kind", "")):
+                item = dict(spec)
+                if not KIND_PATTERN.fullmatch(item.get("kind", "")):
                     raise ValueError(
                         "kind must contain only alphanumerics, dash, underscore, or dot"
                     )
-                if "max_attempts" not in spec:
-                    spec["max_attempts"] = self.default_max_attempts
+                if "max_attempts" not in item:
+                    item["max_attempts"] = self.default_max_attempts
+                payload = dict(item.get("payload") or {})
+                item["payload"] = inject_trace_context(payload)
+                prepared.append(item)
             await self._wait_for_capacity()
-            return await bulk(jobs_list)
+            return await bulk(prepared)
 
         return [await self.enqueue(**spec) for spec in jobs_list]
 

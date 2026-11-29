@@ -71,6 +71,17 @@ def test_enqueue_many_falls_back_when_payload_uses_markers() -> None:
     asyncio.run(_run())
 
 
+def test_enqueue_many_bulk_path_does_not_mutate_input() -> None:
+    async def _run() -> None:
+        engine = Engine(backend=MemoryBackend(), executors=[_Noop()])
+        specs = [{"kind": "noop", "payload": {"i": 0}}]
+        await engine.enqueue_many(specs)
+        assert "max_attempts" not in specs[0]
+        assert specs[0]["payload"] == {"i": 0}
+
+    asyncio.run(_run())
+
+
 def test_enqueue_many_empty_returns_empty_list() -> None:
     async def _run() -> None:
         engine = Engine(backend=MemoryBackend(), executors=[_Noop()])
