@@ -1,23 +1,25 @@
 # Pyjobkit
 
-[![Version](https://img.shields.io/badge/version-1.0.0b1-blue.svg)](https://pypi.org/project/pyjobkit/)
+[![Version](https://img.shields.io/badge/version-1.0.0b2-blue.svg)](https://pypi.org/project/pyjobkit/)
 [![Coverage](https://img.shields.io/endpoint?url=https://gist.githubusercontent.com/4stm4/99574c3e4a5b6f3890c375bde7e1f0cd/raw/coverage-summary.json)](https://github.com/4stm4/pyjobkit/actions)
 [![Python Version](https://img.shields.io/badge/python-3.13%2B-blue.svg)](https://www.python.org/downloads/release/python-3130/)
 
 Pyjobkit is a backend-agnostic toolkit for building reliable asynchronous job processing systems. It provides an `Engine` facade for enqueueing work, a cooperative asyncio `Worker`, a set of executor contracts, and pluggable queue backends so you can adapt the runtime to your infrastructure with minimal glue code.
 
+**1.0.0b2** hardens the production path after a full-library review: claims honour leases on every backend, expired work is requeued until `max_attempts`, shutdown drain releases in-flight jobs instead of cancelling them, and executors / webhooks / metrics reject unsafe defaults. See [CHANGELOG.md](CHANGELOG.md) for the full list.
+
 ## Features
-- **Backends** - SQL (`SQLBackend`, Postgres / MySQL / SQLite via SQLAlchemy) for production, `MemoryBackend` for tests, optional `RedisBackend` (preview). All implement the same `QueueBackend` ABC.
-- **Async worker** - `Worker` built on `asyncio.TaskGroup` with concurrency limits, batch polling, lease extension, optimistic locking, configurable watchdog, optional heartbeat callback, and SIGTERM / SIGINT graceful shutdown.
-- **Executors** - `SubprocessExecutor` (with optional command allowlist), `HttpExecutor`, and an optional `DockerExecutor`. Custom executors implement `Executor`; third-party packages can register via the `pyjobkit.executors` entry-point group.
-- **Retry policies** - `FixedDelay` / `ExponentialBackoff` / `JitteredExponentialBackoff`, configurable per worker or per job, with an optional wall-clock `give_up_after_age_s` cap.
-- **Scheduling** - `Engine.enqueue_at(when)` / `enqueue_in(delay)` for delayed jobs, `pyjobkit.scheduler.Scheduler` for periodic enqueues, plus job-level `tags`, `shadow` (dry-run), and per-job `retry_policy` overrides.
-- **Workflows** - `Engine.chain(step_a, step_b, ...)` runs steps sequentially and threads the previous result through `payload["previous_result"]`; `Engine.enqueue_many(...)` bulk-inserts a batch in one round trip.
-- **Routing** - `Engine.set_router(callable)` (sync or async) rewrites kinds based on payload; `Worker(kinds=..., tags=...)` filters claimed jobs.
+- **Backends** - SQL (`SQLBackend`, Postgres / MySQL / SQLite via SQLAlchemy) for production, `MemoryBackend` for tests, optional `RedisBackend` (preview). All implement the same `QueueBackend` ABC. Claims honour `lease_until` (including Postgres `SKIP LOCKED`); `enqueue` with an `idempotency_key` returns the existing job id.
+- **Async worker** - `Worker` built on `asyncio.TaskGroup` with concurrency limits, batch polling, lease extension, optimistic locking, configurable watchdog, optional heartbeat callback, and SIGTERM / SIGINT graceful shutdown. Expired leases are requeued until `max_attempts` is exhausted; a drain timeout puts in-flight jobs back on the queue instead of cancelling them.
+- **Executors** - `SubprocessExecutor` (optional `allowed_commands`; payload `env` / `cwd` are blocked when the allowlist is set), `HttpExecutor` (optional `allowed_hosts`), and an optional `DockerExecutor`. Custom executors implement `Executor`; third-party packages can register via the `pyjobkit.executors` entry-point group.
+- **Retry policies** - `FixedDelay` / `ExponentialBackoff` / `JitteredExponentialBackoff`, configurable per worker or per job, with an optional wall-clock `give_up_after_age_s` cap (works with naive timestamps from SQLite).
+- **Scheduling** - `Engine.enqueue_at(when)` / `enqueue_in(delay)` for delayed jobs, `pyjobkit.scheduler.Scheduler` for periodic enqueues (wall-clock idempotency slots so HA leaders collapse on the same key), plus job-level `tags`, `shadow` (dry-run), and per-job `retry_policy` overrides.
+- **Workflows** - `Engine.chain(step_a, step_b, ...)` runs steps sequentially and threads the previous result through `payload["previous_result"]`; `Engine.enqueue_many(...)` bulk-inserts a batch in one round trip without mutating the caller's specs.
+- **Routing** - `Engine.set_router(callable)` (sync or async) rewrites kinds based on payload; `Worker(kinds=..., tags=...)` filters claimed jobs and releases the rest back to the queue.
 - **Rate limiting** - per-kind token bucket configured via the worker, the CLI, or TOML.
-- **Observability** - JSON log formatter (`pyjobkit.logging.JsonFormatter`), `ctx.profile_phase(...)`, Prometheus `/metrics` exporter, optional OpenTelemetry spans on enqueue / execute (with W3C trace context propagation through the payload), and webhook notifications on terminal states (HMAC-signed when `PYJOBKIT_WEBHOOK_SECRET` is set).
-- **CLI** - `pyjobkit` (worker with `--once`, `--kind`, `--config`, `--log-format`, etc.), `pyjobkit-simulate` (run a JSON job file against the in-memory backend), `pyjobkit-migrate` (Alembic migrations), and `pyjobkit-prune` (retention).
-- **REST + dashboard** - optional FastAPI router (`pyjobkit.integrations.fastapi.make_router` with a `dependencies=[Depends(...)]` auth hook) plus a bundled HTML dashboard and a TypeScript client (`ts/`).
+- **Observability** - JSON log formatter (`pyjobkit.logging.JsonFormatter`), `ctx.profile_phase(...)`, Prometheus `/metrics` exporter (binds to `127.0.0.1` by default), optional OpenTelemetry spans on enqueue / execute (with W3C trace context propagation through the payload), and webhook notifications on terminal states (public http(s) URLs only; HMAC-signed when `PYJOBKIT_WEBHOOK_SECRET` is set).
+- **CLI** - `pyjobkit` (worker with `--once`, `--kind`, `--config`, `--log-format`, etc.), `pyjobkit-simulate` (run a JSON job file against the in-memory backend), `pyjobkit-migrate` (Alembic migrations), and `pyjobkit-prune` (retention). `--once` reaps expired leases before draining.
+- **REST + dashboard** - optional FastAPI router (`pyjobkit.integrations.fastapi.make_router` with a `dependencies=[Depends(...)]` auth hook) plus a bundled HTML dashboard and a TypeScript client (`ts/`). Invalid kinds return HTTP 422; `GET /jobs` is capped at 1000 rows.
 - **Typed API** - `py.typed` marker, public `TypedDict`s (`JobRecord`, `JobResult`, `FailureReason`), `JobStatus` / `LogStream` literals.
 - **Deployment assets** - Dockerfile, Helm chart (`deploy/helm/pyjobkit`), Grafana dashboard (`deploy/grafana/`).
 
@@ -116,7 +118,7 @@ pyjobkit --dsn postgresql+asyncpg://user:pass@host/db \
 
 Use `--disable-skip-locked` when targeting databases that do not support the Postgres-specific optimization. The CLI wires in the SQL backend plus the HTTP and subprocess executors, so jobs with `kind="http"` or `kind="subprocess"` will run out of the box.
 
-The worker installs SIGTERM / SIGINT handlers that call `worker.request_stop()`, so container runtimes (Kubernetes, Docker, systemd) get a clean drain on shutdown. Pass `--once` for a one-shot drain (useful for cron-style invocations) or `--kind` to restrict the worker to specific job kinds.
+The worker installs SIGTERM / SIGINT handlers that call `worker.request_stop()`, so container runtimes (Kubernetes, Docker, systemd) get a clean drain on shutdown. If the drain hits `stop_timeout`, in-flight jobs are released back to the queue instead of being marked cancelled. Pass `--once` for a one-shot drain (it reaps expired leases first, then claims remaining work) or `--kind` to restrict the worker to specific job kinds.
 
 ### Retention
 
@@ -200,6 +202,8 @@ For Kubernetes a Helm chart is shipped in [`deploy/helm/pyjobkit`](deploy/helm/p
 ## Production deployment
 
 See [`docs/production.md`](docs/production.md) for guidance on schema migrations, graceful shutdown, retention, observability, rate limits, and Postgres tuning. [`docs/cancellation.md`](docs/cancellation.md) documents the cooperative cancellation contract. The full stability policy is in [`docs/stability.md`](docs/stability.md). Vulnerabilities should be reported per [`SECURITY.md`](SECURITY.md).
+
+When the enqueue surface is exposed to untrusted producers, construct `SubprocessExecutor(allowed_commands=[...])` and `HttpExecutor(allowed_hosts=[...])`, require `dependencies=[Depends(...)]` on the REST router, and set `PYJOBKIT_WEBHOOK_SECRET`. Webhook URLs must be public `http`/`https`; loopback and private addresses are rejected. The Prometheus exporter binds to `127.0.0.1` unless you pass `--metrics-host 0.0.0.0`.
 
 ## Comparison with other Python job libraries
 

@@ -85,13 +85,18 @@ the allowlist is set:
   `PermissionError` because `bash -c '...'` would otherwise bypass the
   filter).
 - The first element (`argv[0]`) must be in the allowlist.
+- Payload `env` and `cwd` are rejected (`PermissionError`) so callers
+  cannot smuggle `LD_PRELOAD` / `PYTHONPATH` past the filter.
 
 ### HttpExecutor
 
 ```python
 from pyjobkit.executors import HttpExecutor
 
-engine = Engine(backend=backend, executors=[HttpExecutor()])
+engine = Engine(
+    backend=backend,
+    executors=[HttpExecutor(allowed_hosts=["api.example.com"])],
+)
 ```
 
 Payload schema:
@@ -109,6 +114,10 @@ Payload schema:
 Returns `{"status_code": int, "body": <decoded body>}`. Non-2xx
 responses raise `httpx.HTTPStatusError` and trigger retry per the
 worker's policy.
+
+`HttpExecutor()` without `allowed_hosts` logs a one-shot warning at
+first run. When the allowlist is set, the URL hostname must match
+one of the permitted hosts or `run` raises `PermissionError`.
 
 ### DockerExecutor
 

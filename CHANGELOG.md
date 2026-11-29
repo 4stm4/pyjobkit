@@ -1,6 +1,75 @@
 
 ## Unreleased
 
+## 1.0.0b2 - 2026-11-29
+
+Reliability and security hardening after a full-library review.
+Lease, retry, claim, and shutdown behaviour is now consistent across
+SQL, Redis, and memory backends.
+
+### Reliability
+
+* Postgres `SKIP LOCKED` claim now requires `lease_until IS NULL OR
+  lease_until < now()`, so a still-leased row cannot be claimed twice.
+* `SQLBackend.retry` accepts `queued` / `running` / `failed` rows so
+  the worker can retry after a lease timeout instead of only updating
+  already-failed jobs.
+* Generic SQL claim (MySQL / SQLite) returns the post-update
+  `version`, `leased_by`, and `lease_until` instead of the pre-update
+  snapshot.
+* `enqueue` / `enqueue_many` on SQL and Redis return the existing job
+  id on an `idempotency_key` conflict instead of raising
+  `IntegrityError`. Redis uses `SET NX` so concurrent producers cannot
+  overwrite the mapping.
+* `reap_expired` requeues expired leases until `max_attempts` is
+  exhausted (SQL, Redis, memory). Redis also puts the job back on the
+  ready queue.
+* Worker shutdown drain runs inside the `TaskGroup`. Hitting
+  `stop_timeout` releases in-flight jobs back to the queue instead of
+  marking them cancelled. User-initiated cancel still fails the job
+  as cancelled.
+* `pyjobkit --once` reaps expired leases before draining remaining
+  work.
+* Scheduler HA idempotency slots use wall-clock time
+  (`int(now // interval)`), so independent leaders collapse on the
+  same key. The default clock is `time.time()`.
+* Redis `claim` Lua walks past not-due delayed jobs instead of
+  starving the rest of the queue. `finish` raises
+  `OptimisticLockError` on version mismatch instead of a silent
+  no-op. `cancel` will not overwrite a terminal status.
+* `mark_running` and `_finish` refuse to overwrite a terminal row
+  (SQL and memory). Redis matches that contract.
+* `queue_depth` counts due work only (SQL, Redis, memory).
+* `Engine.enqueue_many` copies each spec before injecting trace
+  context so the caller's dicts are not mutated.
+* Age-cap (`give_up_after_age_s`) treats naive `created_at` as UTC
+  so SQLite timestamps compare correctly.
+* `Engine.succeed` / `Engine.fail` wrap a non-mapping result as
+  `{"result": ...}` / `{"error": ...}`.
+* `dispatch_batch` fails every job in the batch then raises when
+  the executor returns the wrong number of results.
+
+### Security
+
+* `SubprocessExecutor` with `allowed_commands` rejects payload
+  `env` and `cwd` so callers cannot smuggle `LD_PRELOAD` /
+  `PYTHONPATH` past the allowlist.
+* `HttpExecutor(allowed_hosts=[...])` restricts outbound requests;
+  unrestricted construction logs a one-shot warning.
+* Webhook URLs must be public `http`/`https`. Loopback, private,
+  and link-local addresses are rejected.
+* Prometheus exporter binds to `127.0.0.1` by default. The Helm
+  chart still passes `--metrics-host 0.0.0.0` when `metricsPort` is
+  set so kube-prometheus-stack can scrape the pod.
+
+### API and operations
+
+* FastAPI: unknown kinds return HTTP 422; `IntegrityError` on
+  enqueue returns 409; `GET /jobs` `limit` is clamped to 1–1000.
+* Postgres CI also runs `tests/test_sql_backend_extras.py`.
+
+## 1.0.0b1
+
 * **Roadmap: bulk insert, OpenTelemetry, scheduler, chains, deploy
   assets.** `SQLBackend.enqueue_many` performs a single
   `INSERT ... VALUES (...)` per batch; `Engine.enqueue_many` falls
