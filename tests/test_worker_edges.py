@@ -28,9 +28,10 @@ def test_age_seconds_handles_iso_string_and_none() -> None:
     iso = (datetime.now(timezone.utc) - timedelta(seconds=10)).isoformat()
     age = w._age_seconds({"created_at": iso})
     assert age is not None and 8 < age < 12
-    # Naive datetime -> TypeError -> None.
-    naive = datetime.utcnow()
-    assert w._age_seconds({"created_at": naive}) is None
+    # SQLite returns naive timestamps; treat them as UTC so age caps work.
+    naive = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(seconds=10)
+    age_naive = w._age_seconds({"created_at": naive})
+    assert age_naive is not None and 8 < age_naive < 12
 
 
 def test_check_health_reports_unhealthy_on_connection_failure() -> None:

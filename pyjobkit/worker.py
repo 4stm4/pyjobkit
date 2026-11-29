@@ -333,6 +333,8 @@ class Worker:
                 return None
         from datetime import datetime, timezone
 
+        if getattr(created, "tzinfo", None) is None:
+            created = created.replace(tzinfo=timezone.utc)
         try:
             return (datetime.now(timezone.utc) - created).total_seconds()
         except TypeError:
