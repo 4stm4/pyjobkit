@@ -6,9 +6,8 @@ a fixed interval (seconds, ``timedelta``, or a short string like
 loop and is safe to combine with the :mod:`pyjobkit.leader` module so
 only the elected leader actually enqueues.
 
-For cron expressions install the optional ``croniter`` package; the
-:meth:`Scheduler.add_cron` method accepts standard 5-field cron
-expressions when it is available.
+Cron expressions are not built in. See ``docs/components/scheduler.md``
+for a thin ``croniter`` wrapper if you need 5-field cron syntax.
 """
 
 from __future__ import annotations

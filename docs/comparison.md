@@ -103,6 +103,6 @@ recording the executor's return value. Executors can branch on
 
 ## Versioning
 
-Pyjobkit currently sits at `0.x`. Public API surface is annotated and
+Pyjobkit currently sits at `1.0.0b1`. Public API surface is annotated and
 re-exported from the package root; breaking changes will be called out
-in the changelog. A `1.0` release will lock down the surface per semver.
+in the changelog per `docs/stability.md`.

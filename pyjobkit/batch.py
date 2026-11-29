@@ -124,6 +124,14 @@ async def dispatch_batch(
         return
 
     if len(results) != len(jobs):
+        reason = {
+            "error": "batch_result_count_mismatch",
+            "expected": len(jobs),
+            "got": len(results),
+            "batch": True,
+        }
+        for job in jobs:
+            await engine.fail(job.job_id, reason, expected_version=job.version)
         raise RuntimeError(
             f"run_batch returned {len(results)} results for {len(jobs)} jobs"
         )

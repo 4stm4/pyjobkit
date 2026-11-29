@@ -95,6 +95,30 @@ def test_dispatch_batch_rejects_oversized_input() -> None:
     asyncio.run(_run())
 
 
+def test_dispatch_batch_fails_jobs_on_result_count_mismatch() -> None:
+    async def _run() -> None:
+        backend = MemoryBackend()
+        engine = Engine(backend=backend, executors=[_StubExecutor()])
+        ids = [
+            await engine.enqueue(kind="embed", payload={"text": "a"})
+            for _ in range(2)
+        ]
+        worker_id = uuid4()
+        rows = await backend.claim_batch(worker_id, limit=2)
+
+        class _Short(_EmbedBatch):
+            async def run_batch(self, jobs):
+                return [{"ok": True}]
+
+        with pytest.raises(RuntimeError, match="results"):
+            await dispatch_batch(engine, _Short(), rows, worker_id=worker_id)
+        for jid in ids:
+            rec = await backend.get(jid)
+            assert rec["status"] == "failed"
+
+    asyncio.run(_run())
+
+
 def test_dispatch_batch_returns_silently_for_empty_rows() -> None:
     async def _run() -> None:
         backend = MemoryBackend()

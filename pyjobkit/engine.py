@@ -7,6 +7,7 @@ import logging
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 import re
+from collections.abc import Mapping
 from typing import Any, Awaitable, Callable, Iterable, Protocol, Union
 from uuid import UUID
 
@@ -22,7 +23,7 @@ from .contracts import EventBus, ExecContext, Executor, LogRecord, LogSink, Queu
 from .events.local import LocalEventBus
 from .logging.memory import MemoryLogSink
 from .retry import RETRY_POLICY_PAYLOAD_KEY, RetryPolicy, parse_policy
-from .tracing import inject_trace_context, span as _trace_span
+from .tracing import TRACE_CONTEXT_PAYLOAD_KEY, inject_trace_context, span as _trace_span
 from .types import FailureReason, JobRecord, JobResult
 from .webhooks import WEBHOOK_PAYLOAD_KEY, normalize_webhooks
 
@@ -47,17 +48,12 @@ INTERNAL_PAYLOAD_KEYS = frozenset(
         SHADOW_PAYLOAD_KEY,
         TAGS_PAYLOAD_KEY,
         CHAIN_PAYLOAD_KEY,
-        "__pjk_retry_policy",
-        "__pjk_webhooks",
-        "__pjk_trace_context",
+        RETRY_POLICY_PAYLOAD_KEY,
+        WEBHOOK_PAYLOAD_KEY,
+        TRACE_CONTEXT_PAYLOAD_KEY,
     }
 )
-"""Frozen set of payload keys that Pyjobkit uses internally.
-
-The constants in :mod:`pyjobkit.retry`, :mod:`pyjobkit.webhooks`, and
-:mod:`pyjobkit.tracing` are duplicated here verbatim to avoid an import
-cycle - keep them in sync.
-"""
+"""Frozen set of payload keys that Pyjobkit uses internally."""
 
 
 def strip_internal_payload(payload: dict | None) -> dict:
@@ -483,6 +479,8 @@ class Engine:
         *,
         expected_version: int | None = None,
     ) -> None:
+        if not isinstance(result, Mapping):
+            result = {"data": result}
         await self.backend.succeed(
             job_id, dict(result), expected_version=expected_version
         )
@@ -494,6 +492,8 @@ class Engine:
         *,
         expected_version: int | None = None,
     ) -> None:
+        if not isinstance(reason, Mapping):
+            reason = {"error": str(reason)}
         await self.backend.fail(
             job_id, dict(reason), expected_version=expected_version
         )

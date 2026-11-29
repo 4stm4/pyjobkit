@@ -186,3 +186,16 @@ def test_engine_logs_capacity_timeout(caplog) -> None:
 
     messages = [record.message for record in caplog.records]
     assert any("timed out waiting for queue capacity" in message for message in messages)
+
+
+def test_engine_succeed_wraps_non_mapping_result() -> None:
+    async def _run() -> None:
+        backend = MemoryBackend()
+        engine = Engine(backend=backend, executors=[])
+        jid = await engine.enqueue(kind="demo", payload={})
+        await engine.succeed(jid, "ok")  # type: ignore[arg-type]
+        rec = await backend.get(jid)
+        assert rec["status"] == "success"
+        assert rec["result"] == {"data": "ok"}
+
+    asyncio.run(_run())

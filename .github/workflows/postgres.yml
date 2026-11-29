@@ -49,4 +49,4 @@ jobs:
         run: pyjobkit-migrate --dsn "$PYJOBKIT_TEST_DSN" up
       - name: Run integration / backend tests
         run: |
-          pytest tests/test_sql_backend.py tests/integration -v
+          pytest tests/test_sql_backend.py tests/test_sql_backend_extras.py tests/integration -v

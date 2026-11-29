@@ -49,6 +49,6 @@ thanks to the `py.typed` marker.
 
 ## Stability
 
-The library is at `0.x`; public symbols are intentionally re-exported so
+The library is at `1.0`; public symbols are intentionally re-exported so
 that breaking changes show up as `__init__.py` deletions on every PR.
 Versioned release notes live in [CHANGELOG.md](https://github.com/4stm4/pyjobkit/blob/main/CHANGELOG.md).
