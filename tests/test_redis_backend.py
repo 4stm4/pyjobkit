@@ -219,6 +219,14 @@ def test_redis_backend_get_missing_raises_keyerror(fake_client: _FakeRedis) -> N
     asyncio.run(_run())
 
 
+def test_claim_lua_scans_past_not_due_jobs() -> None:
+    from pyjobkit.backends.redis import _CLAIM_LUA
+
+    assert "max_scan" in _CLAIM_LUA
+    assert "ZRANGEBYSCORE" not in _CLAIM_LUA
+    assert "scheduled_for_ts" in _CLAIM_LUA
+
+
 def test_redis_backend_claim_and_reap_dispatch_eval(fake_client: _FakeRedis) -> None:
     async def _run() -> None:
         from uuid import uuid4

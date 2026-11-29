@@ -62,20 +62,29 @@ def _score(priority: int, scheduled_for: datetime | None) -> float:
 # All scripts assume keys[1] = queue ZSET, keys[2] = leased ZSET,
 # argv[1] = limit, argv[2] = now (epoch ms), argv[3] = lease ttl seconds.
 _CLAIM_LUA = """
-local now = tonumber(ARGV[2])
+local now = tonumber(ARGV[2]) / 1000
 local lease_ttl = tonumber(ARGV[3])
 local limit = tonumber(ARGV[1])
+local prefix = ARGV[4]
+local worker = ARGV[5]
+-- Score mixes priority and timestamp, so a not-yet-due high-priority
+-- job can sit in front of ready work. Scan past not-due members
+-- instead of taking LIMIT 0, limit from the ZSET head.
+local max_scan = math.max(limit * 32, 256)
+local ids = redis.call('ZRANGE', KEYS[1], 0, max_scan - 1)
 local claimed = {}
-local ids = redis.call('ZRANGEBYSCORE', KEYS[1], '-inf', '+inf', 'LIMIT', 0, limit)
 for _, jid in ipairs(ids) do
-  local job_key = ARGV[4] .. jid
+  if #claimed >= limit then
+    break
+  end
+  local job_key = prefix .. jid
   local sched = tonumber(redis.call('HGET', job_key, 'scheduled_for_ts') or '0')
-  if sched <= now / 1000 then
+  if sched <= now then
     redis.call('ZREM', KEYS[1], jid)
-    redis.call('HSET', job_key, 'status', 'running', 'leased_by', ARGV[5],
-               'lease_until_ts', now / 1000 + lease_ttl)
+    redis.call('HSET', job_key, 'status', 'running', 'leased_by', worker,
+               'lease_until_ts', now + lease_ttl)
     redis.call('HINCRBY', job_key, 'version', 1)
-    redis.call('ZADD', KEYS[2], now / 1000 + lease_ttl, jid)
+    redis.call('ZADD', KEYS[2], now + lease_ttl, jid)
     table.insert(claimed, jid)
   end
 end
