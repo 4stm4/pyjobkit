@@ -66,8 +66,8 @@ def test_reap_loop_runs_engine_reap_and_logs_event(
                 await reap_task
 
         rec = await backend.get(job_id)
-        assert rec["status"] == "failed"
-        assert rec["result"] == {"error": "lease_expired"}
+        assert rec["status"] == "queued"
+        assert rec["leased_by"] is None
         assert any(
             getattr(r, "event", None) == "watchdog.reaped"
             for r in caplog.records

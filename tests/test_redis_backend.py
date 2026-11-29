@@ -90,14 +90,13 @@ class _FakeRedis:
 
     async def eval(self, script: str, numkeys: int, *args):
         # Record evaluations; the Lua bodies in the production module
-        # are not interpreted here. The number of keys distinguishes
-        # the two scripts shipped by the backend: claim has 2 keys
-        # (queue + leased), reap has 1 (leased). claim is expected to
-        # return a list of job ids; reap returns an integer count.
+        # are not interpreted here. Claim keys are (queue, leased);
+        # reap keys are (leased, queue). Claim returns a list of ids;
+        # reap returns an integer count.
         keys = args[:numkeys]
         argv = args[numkeys:]
         self.evaluated.append((numkeys, tuple(keys), tuple(argv)))
-        if numkeys == 1:
+        if keys and str(keys[0]).endswith(":leased"):
             return 0
         return []
 

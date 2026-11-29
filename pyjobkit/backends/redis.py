@@ -98,9 +98,22 @@ local expired = redis.call('ZRANGEBYSCORE', KEYS[1], '-inf', now)
 for _, jid in ipairs(expired) do
   local job_key = prefix .. jid
   redis.call('ZREM', KEYS[1], jid)
-  redis.call('HSET', job_key, 'status', 'failed',
-             'result', '{"error":"lease_expired"}')
+  local status = redis.call('HGET', job_key, 'status') or 'queued'
+  local attempts = tonumber(redis.call('HGET', job_key, 'attempts') or '0')
+  local max_attempts = tonumber(redis.call('HGET', job_key, 'max_attempts') or '3')
+  if status ~= 'running' then
+    attempts = attempts + 1
+  end
+  redis.call('HSET', job_key, 'attempts', attempts)
   redis.call('HINCRBY', job_key, 'version', 1)
+  if attempts >= max_attempts then
+    redis.call('HSET', job_key, 'status', 'failed',
+               'result', '{"error":"lease_expired"}')
+  else
+    local priority = tonumber(redis.call('HGET', job_key, 'priority') or '100')
+    redis.call('HSET', job_key, 'status', 'queued', 'scheduled_for_ts', now)
+    redis.call('ZADD', KEYS[2], priority * 1e12 + now, jid)
+  end
 end
 return #expired
 """
@@ -264,8 +277,9 @@ class RedisBackend(QueueBackend):
         now_ms = int(time.time() * 1000)
         n = await self._client.eval(
             _REAP_LUA,
-            1,
+            2,
             LEASED_KEY,
+            QUEUE_KEY,
             now_ms,
             f"{KEY_PREFIX}:job:",
         )

@@ -188,6 +188,39 @@ def test_reap_expired_finalises_orphaned_leases(tmp_path):
         n = await backend.reap_expired()
         assert n == 1
         rec = await backend.get(jid)
+        assert rec["status"] == "queued"
+        assert rec["leased_by"] is None
+        await engine.dispose()
+
+    _run(_go())
+
+
+def test_reap_expired_fails_when_attempts_exhausted(tmp_path):
+    async def _go():
+        from uuid import uuid4
+        from sqlalchemy import update
+        from pyjobkit.backends.sql.schema import JobTasks
+
+        engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'reap2.db'}")
+        async with engine.begin() as conn:
+            await conn.run_sync(metadata.create_all)
+        backend = SQLBackend(engine, prefer_pg_skip_locked=False, lease_ttl_s=1)
+        jid = await backend.enqueue(
+            kind="echo",
+            payload={},
+            max_attempts=1,
+            scheduled_for=datetime.now(timezone.utc) - timedelta(seconds=2),
+        )
+        await backend.claim_batch(uuid4(), limit=1)
+        async with backend.sessionmaker() as session:
+            await session.execute(
+                update(JobTasks)
+                .where(JobTasks.c.id == str(jid))
+                .values(lease_until=datetime.now(timezone.utc) - timedelta(seconds=10))
+            )
+            await session.commit()
+        assert await backend.reap_expired() == 1
+        rec = await backend.get(jid)
         assert rec["status"] == "failed"
         assert rec["result"] == {"error": "lease_expired"}
         await engine.dispose()

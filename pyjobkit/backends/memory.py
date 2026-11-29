@@ -246,12 +246,20 @@ class MemoryBackend(QueueBackend):
                 and job.status in {"queued", "running"}
             ]
             for job in expired:
-                job.status = "failed"
-                job.finished_at = now
-                job.result = {"error": "lease_expired"}
+                counted = job.attempts if job.status == "running" else job.attempts + 1
+                job.attempts = counted
                 job.lease_until = None
                 job.leased_by = None
                 job.version += 1
+                if counted >= job.max_attempts:
+                    job.status = "failed"
+                    job.finished_at = now
+                    job.result = {"error": "lease_expired"}
+                else:
+                    job.status = "queued"
+                    job.scheduled_for = now
+                    job.finished_at = None
+                    job.result = None
             return len(expired)
 
     async def queue_depth(self) -> int:

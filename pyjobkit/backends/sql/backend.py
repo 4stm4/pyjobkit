@@ -387,7 +387,13 @@ class SQLBackend(QueueBackend):
         async with self.sessionmaker() as session:
             expired_rows = (
                 await session.execute(
-                    select(JobTasks.c.id, JobTasks.c.version)
+                    select(
+                        JobTasks.c.id,
+                        JobTasks.c.version,
+                        JobTasks.c.attempts,
+                        JobTasks.c.max_attempts,
+                        JobTasks.c.status,
+                    )
                     .where(JobTasks.c.leased_by.is_not(None))
                     .where(JobTasks.c.lease_until.is_not(None))
                     .where(JobTasks.c.lease_until <= now)
@@ -397,18 +403,36 @@ class SQLBackend(QueueBackend):
 
             updated = 0
             for row in expired_rows:
-                stmt = (
-                    update(JobTasks)
-                    .where(JobTasks.c.id == row["id"])
-                    .where(JobTasks.c.version == row["version"])
-                    .values(
+                attempts = int(row["attempts"] or 0)
+                max_attempts = int(row["max_attempts"] or 3)
+                # mark_running already counted a running attempt.
+                counted = attempts if row["status"] == "running" else attempts + 1
+                if counted >= max_attempts:
+                    values = dict(
                         status="failed",
                         finished_at=now,
                         result={"error": "lease_expired"},
+                        attempts=counted,
                         lease_until=None,
                         leased_by=None,
                         version=JobTasks.c.version + 1,
                     )
+                else:
+                    values = dict(
+                        status="queued",
+                        scheduled_for=now,
+                        attempts=counted,
+                        finished_at=None,
+                        result=None,
+                        lease_until=None,
+                        leased_by=None,
+                        version=JobTasks.c.version + 1,
+                    )
+                stmt = (
+                    update(JobTasks)
+                    .where(JobTasks.c.id == row["id"])
+                    .where(JobTasks.c.version == row["version"])
+                    .values(**values)
                 )
                 res = await session.execute(stmt)
                 updated += res.rowcount

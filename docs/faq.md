@@ -11,9 +11,10 @@ done. If you prefer Redis or another broker, implement the
 
 The worker holds a lease on the job (`lease_until` column). The lease
 is extended every `lease_ttl / 2` seconds. If the worker dies, the
-watchdog on any other worker reaps the expired lease and marks the job
-`failed` with `{"error": "lease_expired"}`, after which the retry
-policy decides whether to requeue.
+watchdog on any other worker reaps the expired lease and requeues the
+job (counting the interrupted run toward `max_attempts`). Once
+attempts are exhausted the job is marked `failed` with
+`{"error": "lease_expired"}`.
 
 ### Are jobs guaranteed to run exactly once?
 
