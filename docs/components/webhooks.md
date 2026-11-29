@@ -19,7 +19,8 @@ await engine.enqueue(
 ```
 
 Any subset of the three keys is allowed; unknown keys are rejected.
-Empty URLs are rejected too. The map is persisted as a payload
+Empty URLs, non-http(s) schemes, and loopback / private / link-local
+addresses are rejected too. The map is persisted as a payload
 marker (`__pjk_webhooks`) and the worker reads it back when it
 finalises the job.
 

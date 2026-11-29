@@ -32,6 +32,7 @@ safe even without `prometheus_client`.
 
 ```bash
 pyjobkit --metrics-port 9000 --metrics-host 0.0.0.0 ...
+# default --metrics-host is 127.0.0.1; bind 0.0.0.0 only when scraped remotely
 ```
 
 This starts the bundled HTTP exporter in a background thread inside
