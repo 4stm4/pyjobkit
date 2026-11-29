@@ -141,14 +141,19 @@ class RedisBackend(QueueBackend):
         idempotency_key: str | None = None,
         timeout_s: int | None = None,
     ) -> UUID:
-        if idempotency_key is not None:
-            existing = await self._client.get(
-                f"{KEY_PREFIX}:idempotency:{idempotency_key}"
-            )
-            if existing:
-                return UUID(existing)
-
         job_id = uuid4()
+        if idempotency_key is not None:
+            claimed = await self._client.set(
+                f"{KEY_PREFIX}:idempotency:{idempotency_key}",
+                str(job_id),
+                nx=True,
+            )
+            if not claimed:
+                existing = await self._client.get(
+                    f"{KEY_PREFIX}:idempotency:{idempotency_key}"
+                )
+                if existing:
+                    return UUID(existing)
         ts = (scheduled_for or datetime.now(timezone.utc)).timestamp()
         fields: dict[str, str | int | float] = {
             "id": str(job_id),
@@ -164,10 +169,6 @@ class RedisBackend(QueueBackend):
         }
         await self._client.hset(_job_key(job_id), mapping=fields)
         await self._client.zadd(QUEUE_KEY, {str(job_id): _score(priority, scheduled_for)})
-        if idempotency_key is not None:
-            await self._client.set(
-                f"{KEY_PREFIX}:idempotency:{idempotency_key}", str(job_id)
-            )
         return job_id
 
     async def get(self, job_id: UUID) -> dict:
@@ -178,7 +179,11 @@ class RedisBackend(QueueBackend):
 
     async def cancel(self, job_id: UUID) -> None:
         await self._client.set(f"{KEY_PREFIX}:cancel:{job_id}", "1")
-        # If still queued/running, mark cancelled.
+        data = await self._client.hgetall(_job_key(job_id))
+        if not data:
+            return
+        if data.get("status") not in {"queued", "running"}:
+            return
         await self._client.hset(_job_key(job_id), "status", "cancelled")
         await self._client.zrem(QUEUE_KEY, str(job_id))
         await self._client.zrem(LEASED_KEY, str(job_id))

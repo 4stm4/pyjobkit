@@ -83,7 +83,9 @@ class _FakeRedis:
             slice_end = end + 1
         return [member for member, _ in items[start:slice_end]]
 
-    async def set(self, key: str, value: str):
+    async def set(self, key: str, value: str, nx: bool = False):
+        if nx and key in self.strings:
+            return False
         self.strings[key] = value
         return True
 
@@ -152,6 +154,19 @@ def test_redis_backend_cancel_marks_status(fake_client: _FakeRedis) -> None:
         await backend.cancel(job_id)
         rec = await backend.get(job_id)
         assert rec["status"] == "cancelled"
+        assert await backend.is_cancelled(job_id) is True
+
+    asyncio.run(_run())
+
+
+def test_redis_backend_cancel_does_not_overwrite_success(fake_client: _FakeRedis) -> None:
+    async def _run() -> None:
+        backend = RedisBackend("redis://fake")
+        job_id = await backend.enqueue(kind="echo", payload={})
+        await backend.succeed(job_id, {"ok": True})
+        await backend.cancel(job_id)
+        rec = await backend.get(job_id)
+        assert rec["status"] == "success"
         assert await backend.is_cancelled(job_id) is True
 
     asyncio.run(_run())
