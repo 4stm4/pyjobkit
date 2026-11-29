@@ -44,7 +44,12 @@ def test_span_context_manager_is_safe_when_no_otel() -> None:
         pass
 
 
-_OTEL_AVAILABLE = importlib.util.find_spec("opentelemetry") is not None
+try:
+    import opentelemetry.sdk.trace  # noqa: F401
+
+    _OTEL_AVAILABLE = True
+except ImportError:
+    _OTEL_AVAILABLE = False
 
 
 @pytest.mark.skipif(not _OTEL_AVAILABLE, reason="opentelemetry not installed")
