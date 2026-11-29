@@ -225,6 +225,13 @@ class RedisBackend(QueueBackend):
         return out
 
     async def mark_running(self, job_id: UUID, worker_id: UUID) -> None:
+        data = await self._client.hgetall(_job_key(job_id))
+        if not data:
+            return
+        if data.get("leased_by") != str(worker_id):
+            return
+        if data.get("status") not in {"queued", "running"}:
+            return
         await self._client.hset(_job_key(job_id), "status", "running")
         await self._client.hincrby(_job_key(job_id), "attempts", 1)
 
@@ -317,12 +324,21 @@ class RedisBackend(QueueBackend):
         *,
         expected_version: int | None,
     ) -> None:
+        data = await self._client.hgetall(_job_key(job_id))
+        if not data:
+            return
         if expected_version is not None:
-            current = await self._client.hget(_job_key(job_id), "version")
+            current = data.get("version")
             if current is not None and int(current) != expected_version:
                 raise OptimisticLockError(
                     f"finish failed for {job_id} due to version mismatch"
                 )
+        if data.get("status") not in {"queued", "running"}:
+            if expected_version is not None:
+                raise OptimisticLockError(
+                    f"finish failed for {job_id}: status is {data.get('status')}"
+                )
+            return
         await self._client.hset(
             _job_key(job_id),
             mapping={"status": status, "result": json.dumps(result)},

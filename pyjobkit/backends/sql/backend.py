@@ -293,6 +293,8 @@ class SQLBackend(QueueBackend):
             await session.execute(
                 update(JobTasks)
                 .where(JobTasks.c.id == str(job_id))
+                .where(JobTasks.c.leased_by == str(worker_id))
+                .where(JobTasks.c.status.in_(["queued", "running"]))
                 .values(
                     status="running",
                     started_at=datetime.now(UTC),
@@ -493,7 +495,11 @@ class SQLBackend(QueueBackend):
         async def _op() -> None:
             async with self.sessionmaker() as session:
                 try:
-                    stmt = update(JobTasks).where(JobTasks.c.id == str(job_id))
+                    stmt = (
+                        update(JobTasks)
+                        .where(JobTasks.c.id == str(job_id))
+                        .where(JobTasks.c.status.in_(["queued", "running"]))
+                    )
                     if expected_version is not None:
                         stmt = stmt.where(JobTasks.c.version == expected_version)
                     res = await session.execute(

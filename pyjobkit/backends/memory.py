@@ -184,6 +184,8 @@ class MemoryBackend(QueueBackend):
     async def mark_running(self, job_id: UUID, worker_id: UUID) -> None:
         async with self._lock:
             job = self._jobs[job_id]
+            if job.leased_by != worker_id or job.status not in {"queued", "running"}:
+                return
             job.status = "running"
             job.started_at = datetime.now(UTC)
             job.attempts += 1
@@ -355,6 +357,12 @@ class MemoryBackend(QueueBackend):
                 raise OptimisticLockError(
                     f"finish failed for {job_id} due to version mismatch"
                 )
+            if job.status not in {"queued", "running"}:
+                if expected_version is not None:
+                    raise OptimisticLockError(
+                        f"finish failed for {job_id}: status is {job.status}"
+                    )
+                return
             job.status = status
             job.finished_at = datetime.now(UTC)
             job.result = result

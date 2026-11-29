@@ -31,6 +31,22 @@ def test_count_all_clear() -> None:
     asyncio.run(_run())
 
 
+def test_finish_does_not_overwrite_cancelled() -> None:
+    async def _run() -> None:
+        from uuid import uuid4
+
+        backend = MemoryBackend()
+        jid = await backend.enqueue(kind="x", payload={})
+        worker = uuid4()
+        await backend.claim_batch(worker, limit=1)
+        await backend.cancel(jid)
+        await backend.succeed(jid, {"ok": True})
+        rec = await backend.get(jid)
+        assert rec["status"] == "cancelled"
+
+    asyncio.run(_run())
+
+
 def test_queue_depth_ignores_future_scheduled_jobs() -> None:
     async def _run() -> None:
         from datetime import datetime, timedelta, timezone
