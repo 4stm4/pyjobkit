@@ -183,6 +183,24 @@ class Worker:
                     tg.create_task(self._reap_loop())
                     if self.heartbeat_interval_s is not None:  # pragma: no cover - optional path
                         tg.create_task(self._heartbeat_loop())
+                else:
+                    try:
+                        reaped = await self.engine.reap_expired()
+                        if reaped:
+                            logger.info(
+                                "once-mode watchdog reaped expired jobs",
+                                extra={
+                                    "event": "watchdog.reaped",
+                                    "worker_id": str(self.worker_id),
+                                    "count": reaped,
+                                },
+                            )
+                    except Exception as exc:
+                        logger.warning(
+                            "reap_expired failed before once-drain: %s",
+                            exc,
+                            exc_info=True,
+                        )
                 while not self._stop.is_set():
                     try:
                         rows = await self.engine.claim_batch(

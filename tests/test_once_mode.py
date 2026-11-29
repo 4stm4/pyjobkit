@@ -52,6 +52,27 @@ def test_run_once_empty_queue_exits_immediately() -> None:
     asyncio.run(_run())
 
 
+def test_run_once_reaps_expired_leases_before_claiming() -> None:
+    async def _run() -> None:
+        from datetime import datetime, timedelta, timezone
+        from uuid import uuid4
+
+        backend = MemoryBackend(lease_ttl_s=1)
+        engine = Engine(backend=backend, executors=[_Echo()])
+        job_id = await engine.enqueue(kind="echo", payload={"i": 0})
+        await backend.claim_batch(uuid4(), limit=1)
+        async with backend._lock:  # type: ignore[attr-defined]
+            job = backend._jobs[job_id]  # type: ignore[attr-defined]
+            job.lease_until = datetime.now(timezone.utc) - timedelta(seconds=10)
+
+        worker = Worker(engine, poll_interval=0.01)
+        await asyncio.wait_for(worker.run(once=True), timeout=5)
+        rec = await backend.get(job_id)
+        assert rec["status"] == "success"
+
+    asyncio.run(_run())
+
+
 def test_kind_filter_skips_other_kinds_back_to_queue() -> None:
     async def _run() -> None:
         backend = MemoryBackend()
