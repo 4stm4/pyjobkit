@@ -62,6 +62,13 @@ def test_list_jobs_endpoint_filters_and_limits() -> None:
         r = client.get("/api/v1/jobs?limit=2")
         assert len(r.json()) == 2
 
+        r = client.get("/api/v1/jobs?limit=0")
+        assert r.status_code == 422
+
+        r = client.get("/api/v1/jobs?limit=5000")
+        assert r.status_code == 200
+        assert len(r.json()) <= 1000
+
 
 def test_list_jobs_returns_501_when_backend_lacks_all_jobs() -> None:
     from fastapi import FastAPI
@@ -147,6 +154,16 @@ def test_list_jobs_falls_back_when_backend_signature_is_old() -> None:
         r = client.get("/api/v1/jobs?status=queued&limit=10")
         assert r.status_code == 200
         assert len(r.json()) == 1
+
+
+def test_enqueue_invalid_kind_returns_422() -> None:
+    client, _engine, _backend = _make_client()
+    with client:
+        r = client.post(
+            "/api/v1/jobs",
+            json={"kind": "bad kind", "payload": {}},
+        )
+        assert r.status_code == 422
 
 
 def test_get_job_returns_404_for_missing() -> None:

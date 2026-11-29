@@ -124,19 +124,28 @@ def make_router(  # type: ignore[no-untyped-def]
 
     @router.post("/jobs", response_model=EnqueueResponse, status_code=202)
     async def enqueue_job(req: EnqueueRequest = Body(...)) -> EnqueueResponse:
-        job_id = await engine.enqueue(
-            kind=req.kind,
-            payload=req.payload,
-            priority=req.priority,
-            max_attempts=req.max_attempts,
-            scheduled_for=req.scheduled_for,
-            timeout_s=req.timeout_s,
-            idempotency_key=req.idempotency_key,
-            shadow=req.shadow,
-            retry_policy=req.retry_policy,
-            webhooks=req.webhooks,
-            tags=req.tags,
-        )
+        try:
+            job_id = await engine.enqueue(
+                kind=req.kind,
+                payload=req.payload,
+                priority=req.priority,
+                max_attempts=req.max_attempts,
+                scheduled_for=req.scheduled_for,
+                timeout_s=req.timeout_s,
+                idempotency_key=req.idempotency_key,
+                shadow=req.shadow,
+                retry_policy=req.retry_policy,
+                webhooks=req.webhooks,
+                tags=req.tags,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        except Exception as exc:
+            if type(exc).__name__ == "IntegrityError":
+                raise HTTPException(
+                    status_code=409, detail="idempotency key conflict"
+                ) from exc
+            raise
         return EnqueueResponse(job_id=job_id)
 
     def _record_to_response(rec: dict[str, Any], job_id: UUID) -> JobRecordResponse:
@@ -148,6 +157,9 @@ def make_router(  # type: ignore[no-untyped-def]
 
     @router.get("/jobs", response_model=list[JobRecordResponse])
     async def list_jobs(status: str | None = None, limit: int = 100) -> list[JobRecordResponse]:
+        if limit < 1:
+            raise HTTPException(status_code=422, detail="limit must be >= 1")
+        limit = min(limit, 1000)
         all_jobs = getattr(engine.backend, "all_jobs", None)
         if all_jobs is None:
             raise HTTPException(
