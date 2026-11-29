@@ -199,3 +199,16 @@ def test_engine_succeed_wraps_non_mapping_result() -> None:
         assert rec["result"] == {"data": "ok"}
 
     asyncio.run(_run())
+
+
+def test_engine_succeed_does_not_copy_dict() -> None:
+    async def _run() -> None:
+        backend = MemoryBackend()
+        engine = Engine(backend=backend, executors=[])
+        jid = await engine.enqueue(kind="demo", payload={})
+        payload = {"ok": True}
+        await engine.succeed(jid, payload)
+        assert backend._jobs[jid].result is payload
+
+    asyncio.run(_run())
+

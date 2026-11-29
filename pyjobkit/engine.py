@@ -481,8 +481,10 @@ class Engine:
     ) -> None:
         if not isinstance(result, Mapping):
             result = {"data": result}
+        elif not isinstance(result, dict):
+            result = dict(result)
         await self.backend.succeed(
-            job_id, dict(result), expected_version=expected_version
+            job_id, result, expected_version=expected_version
         )
 
     async def fail(
@@ -494,8 +496,10 @@ class Engine:
     ) -> None:
         if not isinstance(reason, Mapping):
             reason = {"error": str(reason)}
+        elif not isinstance(reason, dict):
+            reason = dict(reason)
         await self.backend.fail(
-            job_id, dict(reason), expected_version=expected_version
+            job_id, reason, expected_version=expected_version
         )
 
     async def timeout(  # pragma: no cover - trivial passthrough

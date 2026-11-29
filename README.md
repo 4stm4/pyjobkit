@@ -10,7 +10,7 @@ Pyjobkit is a backend-agnostic toolkit for building reliable asynchronous job pr
 
 ## Features
 - **Backends** - SQL (`SQLBackend`, Postgres / MySQL / SQLite via SQLAlchemy) for production, `MemoryBackend` for tests, optional `RedisBackend` (preview). All implement the same `QueueBackend` ABC. Claims honour `lease_until` (including Postgres `SKIP LOCKED`); `enqueue` with an `idempotency_key` returns the existing job id.
-- **Async worker** - `Worker` built on `asyncio.TaskGroup` with concurrency limits, batch polling, lease extension, optimistic locking, configurable watchdog, optional heartbeat callback, and SIGTERM / SIGINT graceful shutdown. Expired leases are requeued until `max_attempts` is exhausted; a drain timeout puts in-flight jobs back on the queue instead of cancelling them.
+- **Async worker** - `Worker` built on `asyncio.TaskGroup` with concurrency limits, batch polling, lease extension, optimistic locking, configurable watchdog, optional heartbeat callback, and SIGTERM / SIGINT graceful shutdown. Expired leases are requeued until `max_attempts` is exhausted; a drain timeout puts in-flight jobs back on the queue instead of cancelling them. Short jobs can opt into an unwatched slot pool (`watch_leases=False`, `cancel_poll_s=0`) so the worker does not spawn a Task, lease-extend loop, or cancel poll per job.
 - **Executors** - `SubprocessExecutor` (optional `allowed_commands`; payload `env` / `cwd` are blocked when the allowlist is set), `HttpExecutor` (optional `allowed_hosts`), and an optional `DockerExecutor`. Custom executors implement `Executor`; third-party packages can register via the `pyjobkit.executors` entry-point group.
 - **Retry policies** - `FixedDelay` / `ExponentialBackoff` / `JitteredExponentialBackoff`, configurable per worker or per job, with an optional wall-clock `give_up_after_age_s` cap (works with naive timestamps from SQLite).
 - **Scheduling** - `Engine.enqueue_at(when)` / `enqueue_in(delay)` for delayed jobs, `pyjobkit.scheduler.Scheduler` for periodic enqueues (wall-clock idempotency slots so HA leaders collapse on the same key), plus job-level `tags`, `shadow` (dry-run), and per-job `retry_policy` overrides.
@@ -204,6 +204,31 @@ For Kubernetes a Helm chart is shipped in [`deploy/helm/pyjobkit`](deploy/helm/p
 See [`docs/production.md`](docs/production.md) for guidance on schema migrations, graceful shutdown, retention, observability, rate limits, and Postgres tuning. [`docs/cancellation.md`](docs/cancellation.md) documents the cooperative cancellation contract. The full stability policy is in [`docs/stability.md`](docs/stability.md). Vulnerabilities should be reported per [`SECURITY.md`](SECURITY.md).
 
 When the enqueue surface is exposed to untrusted producers, construct `SubprocessExecutor(allowed_commands=[...])` and `HttpExecutor(allowed_hosts=[...])`, require `dependencies=[Depends(...)]` on the REST router, and set `PYJOBKIT_WEBHOOK_SECRET`. Webhook URLs must be public `http`/`https`; loopback and private addresses are rejected. The Prometheus exporter binds to `127.0.0.1` unless you pass `--metrics-host 0.0.0.0`.
+
+## High-throughput workers
+
+The default worker extends leases and polls for cancellation. That is
+the right production setting for long jobs, and it is also the cost
+that dominates when each job is a few microseconds of CPU.
+
+For short, trusted work disable both and the worker keeps
+`max_concurrency` long-lived slots instead of one Task per job:
+
+```python
+worker = Worker(
+    engine,
+    max_concurrency=16,
+    batch=16,
+    watch_leases=False,
+    cancel_poll_s=0,
+)
+```
+
+On a Raspberry Pi 5 (4× Cortex-A76) that path, four worker processes,
+and a SHA-256 × 10 job body sustain **~270–310k jobs/s**. The hash
+itself can use ARM SHA-256 hardware from the executor; pyjobkit stays
+Python/`asyncio`. Numbers, caveats, and a comparison with Celery, RQ,
+and Dramatiq are in [docs/comparison.md](docs/comparison.md).
 
 ## Comparison with other Python job libraries
 

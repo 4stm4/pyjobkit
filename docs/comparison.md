@@ -25,7 +25,8 @@ help you decide whether Pyjobkit's trade-offs match your project.
 | Prometheus metrics | Built-in counters/histograms | celery-exporter (3rd party) | rq-exporter (3rd party) | dramatiq-prometheus |
 | Pluggable executors | **Yes** (`Executor` ABC, entry points) | Tasks are functions; "executors" map to pools | Jobs are callables | Actors |
 | Wire format | JSON in your SQL row | Pickle / JSON / msgpack | Pickle | JSON / Pickle |
-| Production maturity | Early / focused (v0.2) | Battle-tested, very large surface area | Battle-tested, simple | Mature, smaller community |
+| In-process throughput (see below) | **~270–310k jobs/s** on a Pi 5 | Redis no-op ~0.8–1.7k/s | Redis no-op ~0.1–0.4k/s | Redis no-op ~1.8–4.9k/s |
+| Production maturity | Early / focused (v1.0.0b2) | Battle-tested, very large surface area | Battle-tested, simple | Mature, smaller community |
 
 ## When Pyjobkit is a good fit
 
@@ -41,11 +42,40 @@ help you decide whether Pyjobkit's trade-offs match your project.
 * You want explicit, inspectable retry semantics (`RetryPolicy`
   instances, not opaque kwargs).
 
+## Throughput
+
+These numbers are **not** the same experiment. Pyjobkit's figure is an
+in-process unwatched worker (no SQL, no Redis broker, no pickle) on a
+Raspberry Pi 5. Celery / RQ / Dramatiq figures are published Redis
+no-op benches on a laptop. Treat them as order-of-magnitude framing
+cost, not a bake-off.
+
+| System | Jobs / s | Hardware | What was measured |
+|---|---|---|---|
+| **Pyjobkit 1.0.0b2** (unwatched slot pool, 4 processes) | **~270–310k** | Raspberry Pi 5, 4× Cortex-A76 | SHA-256 × 10 per job, ARM SHA-256 crypto in the executor, in-memory credits, `watch_leases=False`, `cancel_poll_s=0`. Dashboard: sibling [pyjobkit-loadtest](https://github.com/4stm4/pyjobkit-loadtest). |
+| Dramatiq (threads) | ~4.9k | MacBook Pro 14" M2 Pro, Redis | 20 000 no-op jobs, 10 workers ([Steven Yue, 2024](https://stevenyue.com/blogs/exploring-python-task-queue-libraries-with-load-test)) |
+| Celery (threads) | ~1.7k | same bench | same |
+| RQ | ~0.4k | same bench | same |
+
+A Redis-backed queue pays serialization and a round trip per job.
+Pyjobkit pays that too once you use `SQLBackend` or `RedisBackend` —
+those paths will not hit hundreds of thousands of jobs/s on one Pi.
+The unwatched in-process path is what the worker can do when the
+backend is a counter and the job is already in RAM.
+
+The SHA-256 loop in the load test is C + ARMv8 Crypto (`SHA256H` /
+`SHA256H2` / `SU0` / `SU1`) so ten iterations stay in one FFI call.
+That is the **executor**, not the library. OpenSSL `hashlib` already
+uses the same hardware; collapsing the Python loop is the win. The
+jump from ~60k to ~300k jobs/s came from the slot pool in `Worker`,
+not from more assembly.
+
 ## When something else is probably better
 
-* **Throughput in the millions of jobs/minute on a single instance.**
-  Redis-backed Celery / RQ / Dramatiq scale further on commodity
-  hardware than a single SQL backend can without sharding.
+* **A durable broker at extreme fan-out.** Redis-backed Celery / RQ /
+  Dramatiq still win when every job must survive a process crash and
+  cross a network hop. Pyjobkit's SQL backend is the production
+  default; it will not match the in-process load-test number.
 * **Workflows / canvases / chained chords.** Celery's canvas (groups,
   chains, chords, links) is far richer than anything Pyjobkit offers
   today.

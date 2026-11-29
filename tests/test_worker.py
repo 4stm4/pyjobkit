@@ -513,3 +513,59 @@ def test_worker_logs_claim_batch_errors(monkeypatch, caplog) -> None:
 
     warnings = [rec for rec in caplog.records if rec.levelno == logging.WARNING]
     assert any("claim_batch failed" in rec.getMessage() for rec in warnings)
+
+
+def test_worker_unwatched_path_skips_lease_extend() -> None:
+    async def _run() -> None:
+        backend = _Backend()
+        worker = Worker(
+            _Engine(backend, []),
+            poll_interval=0.01,
+            watch_leases=False,
+            cancel_poll_s=0,
+        )
+        job_id = uuid4()
+
+        async def behavior(job_id, payload, ctx):
+            return {"ok": True}
+
+        worker.engine._executors = {
+            "demo": _Executor(kind="demo", behavior=behavior)
+        }
+        await worker._execute_row(
+            {"id": job_id, "kind": "demo", "payload": {}, "version": 1}
+        )
+        assert backend.succeeded == [(job_id, {"ok": True}, 1)]
+        assert backend.extended == []
+        assert backend.marked == []
+
+    asyncio.run(_run())
+
+
+def test_worker_unwatched_pool_once_drains_without_per_job_tasks(monkeypatch) -> None:
+    async def _run() -> None:
+        backend = _Backend()
+        ids = [uuid4() for _ in range(5)]
+        backend.rows = [
+            [{"id": jid, "kind": "demo", "payload": {}} for jid in ids],
+            [],
+        ]
+
+        async def behavior(job_id, payload, ctx):
+            return {"ok": True}
+
+        worker = Worker(
+            _Engine(backend, [_Executor(kind="demo", behavior=behavior)]),
+            max_concurrency=2,
+            batch=5,
+            poll_interval=0.01,
+            watch_leases=False,
+            cancel_poll_s=0,
+        )
+        monkeypatch.setattr("pyjobkit.worker.random.random", lambda: 0.0)
+        await asyncio.wait_for(worker.run(once=True), timeout=1)
+        assert [item[0] for item in backend.succeeded] == ids
+        assert backend.marked == []
+        assert backend.extended == []
+
+    asyncio.run(_run())

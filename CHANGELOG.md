@@ -1,6 +1,16 @@
 
 ## Unreleased
 
+### Performance
+
+* Unwatched workers (`watch_leases=False` and `cancel_poll_s=0`) run
+  jobs on a pool of long-lived slots instead of creating an
+  ``asyncio.Task`` per job. That path also skips ``mark_running``
+  (backends already accept ``succeed`` from ``queued``) and reuses
+  one ``ExecContext`` per worker.
+* ``Engine.succeed`` / ``Engine.fail`` pass a ``dict`` result through
+  without copying it.
+
 ## 1.0.0b2 - 2026-11-29
 
 Reliability and security hardening after a full-library review.

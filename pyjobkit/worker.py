@@ -70,6 +70,8 @@ class Worker:
         tags: Iterable[str] | None = None,
         heartbeat_interval_s: float | None = None,
         on_heartbeat: HeartbeatCallback | None = None,
+        watch_leases: bool = True,
+        cancel_poll_s: float | None = None,
     ) -> None:
         self.engine = engine
         self.max_concurrency = max_concurrency
@@ -110,6 +112,15 @@ class Worker:
             float(heartbeat_interval_s) if heartbeat_interval_s is not None else None
         )
         self.on_heartbeat = on_heartbeat
+        self.watch_leases = bool(watch_leases)
+        if cancel_poll_s is None:
+            # Claim poll can be 10ms for throughput; cancel checks must not
+            # follow that cadence or every in-flight job wakes 100×/s.
+            self.cancel_poll_s = max(float(poll_interval), 1.0)
+        else:
+            if cancel_poll_s < 0:
+                raise ValueError("cancel_poll_s must be >= 0")
+            self.cancel_poll_s = float(cancel_poll_s)
         self.worker_id = uuid4()
         self._stop = asyncio.Event()
         self._stopped = asyncio.Event()
@@ -119,6 +130,8 @@ class Worker:
         self._active_jobs_zero = asyncio.Event()
         self._active_jobs_zero.set()
         self._releasing_on_shutdown = False
+        self._inbox: asyncio.Queue[Any] | None = None
+        self._cached_ctx: Any = None
         self._validate_configuration()
         self._claim_limit = min(self.batch, self.max_concurrency)
         if self.batch > self.max_concurrency:
@@ -176,7 +189,6 @@ class Worker:
             raise RuntimeError(
                 "Worker.run cannot be called twice; create a new Worker instance"
             )
-        backoff = self.poll_interval
         try:
             async with asyncio.TaskGroup() as tg:
                 if not once:
@@ -201,55 +213,12 @@ class Worker:
                             exc,
                             exc_info=True,
                         )
-                while not self._stop.is_set():
-                    try:
-                        rows = await self.engine.claim_batch(
-                            self.worker_id, limit=self._claim_limit
-                        )
-                        backoff = self.poll_interval
-                    except Exception as exc:
-                        logger.warning(
-                            "claim_batch failed, backing off for %.2fs: %s",
-                            backoff,
-                            exc,
-                            exc_info=True,
-                        )
-                        await asyncio.sleep(self._jitter(backoff))
-                        backoff = min(backoff * 2, 30)
-                        continue
-
-                    if self.kinds is not None or self.tags is not None:
-                        accepted, rejected = self._partition_by_filter(rows)
-                        rows = accepted
-                        for skipped in rejected:
-                            try:
-                                await self.engine.retry(
-                                    skipped["id"]
-                                    if isinstance(skipped["id"], UUID)
-                                    else UUID(str(skipped["id"])),
-                                    delay=0,
-                                )
-                            except Exception as exc:  # pragma: no cover - defensive
-                                logger.warning(
-                                    "failed to release %s back to queue: %s",
-                                    skipped.get("id"),
-                                    exc,
-                                )
-
-                    if not rows:
-                        if once:
-                            break
-                        await asyncio.sleep(self._jitter(self.poll_interval))
-                        continue
-
-                    for row in rows:
-                        await self._sem.acquire()
-                        self._increment_active()
-                        task = tg.create_task(self._run_row(row))
-                        self._tasks.add(task)
-                        task.add_done_callback(self._tasks.discard)
+                if self._fast_path:
+                    await self._run_pooled(tg, once=once)
+                else:
+                    await self._run_per_job(tg, once=once)
                 # Drain while the TaskGroup is still active so stop_timeout
-                # can cancel in-flight _run_row tasks. After this block
+                # can cancel in-flight work. After this block
                 # __aexit__ only waits for already-finished children.
                 await self._wait_for_drain()
         except asyncio.CancelledError:
@@ -279,6 +248,108 @@ class Worker:
                     continue
             accepted.append(row)
         return accepted, rejected
+
+    @property
+    def _fast_path(self) -> bool:
+        return not self.watch_leases and self.cancel_poll_s <= 0
+
+    async def _filter_claimed(
+        self, rows: list[dict[str, Any]]
+    ) -> list[dict[str, Any]]:
+        if self.kinds is None and self.tags is None:
+            return rows
+        accepted, rejected = self._partition_by_filter(rows)
+        for skipped in rejected:
+            try:
+                await self.engine.retry(
+                    skipped["id"]
+                    if isinstance(skipped["id"], UUID)
+                    else UUID(str(skipped["id"])),
+                    delay=0,
+                )
+            except Exception as exc:  # pragma: no cover - defensive
+                logger.warning(
+                    "failed to release %s back to queue: %s",
+                    skipped.get("id"),
+                    exc,
+                )
+        return accepted
+
+    async def _pump_claims(self, *, once: bool, dispatch: Callable) -> None:
+        backoff = self.poll_interval
+        while not self._stop.is_set():
+            try:
+                rows = await self.engine.claim_batch(
+                    self.worker_id, limit=self._claim_limit
+                )
+                backoff = self.poll_interval
+            except Exception as exc:
+                logger.warning(
+                    "claim_batch failed, backing off for %.2fs: %s",
+                    backoff,
+                    exc,
+                    exc_info=True,
+                )
+                await asyncio.sleep(self._jitter(backoff))
+                backoff = min(backoff * 2, 30)
+                continue
+
+            rows = await self._filter_claimed(rows)
+            if not rows:
+                if once:
+                    break
+                await asyncio.sleep(self._jitter(self.poll_interval))
+                continue
+            await dispatch(rows)
+
+    async def _run_per_job(self, tg: asyncio.TaskGroup, *, once: bool) -> None:
+        async def _dispatch(rows: list[dict[str, Any]]) -> None:
+            for row in rows:
+                await self._sem.acquire()
+                self._increment_active()
+                task = tg.create_task(self._run_row(row))
+                self._tasks.add(task)
+                task.add_done_callback(self._tasks.discard)
+
+        await self._pump_claims(once=once, dispatch=_dispatch)
+
+    async def _run_pooled(self, tg: asyncio.TaskGroup, *, once: bool) -> None:
+        """Long-lived slots instead of one Task per job.
+
+        Short unwatched jobs otherwise spend more time in TaskGroup
+        bookkeeping than in the executor.
+        """
+
+        inbox: asyncio.Queue[Any] = asyncio.Queue(maxsize=self.max_concurrency * 2)
+        self._inbox = inbox
+
+        async def _slot() -> None:
+            try:
+                while True:
+                    row = await inbox.get()
+                    try:
+                        if row is None:
+                            return
+                        self._increment_active()
+                        try:
+                            await self._execute_row(row)
+                        finally:
+                            self._decrement_active()
+                    finally:
+                        inbox.task_done()
+            except asyncio.CancelledError:
+                return
+
+        for _ in range(self.max_concurrency):
+            task = tg.create_task(_slot())
+            self._tasks.add(task)
+            task.add_done_callback(self._tasks.discard)
+
+        async def _dispatch(rows: list[dict[str, Any]]) -> None:
+            for row in rows:
+                await inbox.put(row)
+
+        await self._pump_claims(once=once, dispatch=_dispatch)
 
     async def _run_row(self, row: dict[str, Any]) -> None:
         try:
@@ -397,6 +468,8 @@ class Worker:
         started_at: float | None,
         **extra: Any,
     ) -> None:
+        if not logger.isEnabledFor(logging.INFO):
+            return
         payload: dict[str, Any] = {
             "event": event,
             "job_id": str(job_id),
@@ -408,7 +481,132 @@ class Worker:
         payload.update(extra)
         logger.info("job state changed", extra=payload)
 
+    async def _execute_unwatched(
+        self,
+        row: dict[str, Any],
+        *,
+        job_id: UUID,
+        executor: Any,
+        payload: dict[str, Any],
+        ctx: Any,
+        expected_version: int | None,
+        is_shadow: bool,
+        webhooks_spec: dict[str, str] | None,
+        chain_rest: list[dict[str, Any]],
+        retry_policy: RetryPolicy,
+        started_at: float,
+    ) -> None:
+        """Run a job without lease-extend or cancel-poll tasks.
+
+        Used when ``watch_leases`` is off and ``cancel_poll_s`` is 0.
+        Short jobs otherwise pay for three Tasks each, which dominates
+        throughput long before the executor body does.
+
+        Skips ``mark_running``: backends already accept ``succeed`` from
+        ``queued``, and the extra round-trip dominates short jobs.
+        """
+
+        try:
+            timeout = row.get("timeout_s")
+            if timeout:
+                async with asyncio.timeout(timeout):
+                    result = await executor.run(
+                        job_id=job_id, payload=payload, ctx=ctx
+                    )
+            else:
+                result = await executor.run(job_id=job_id, payload=payload, ctx=ctx)
+            if is_shadow:
+                shadow_result = {"shadow": True, "result_discarded": True}
+                await self.engine.succeed(
+                    job_id, shadow_result, expected_version=expected_version
+                )
+                await self._fire_webhook(
+                    webhooks_spec,
+                    status="success",
+                    job_id=job_id,
+                    kind=row["kind"],
+                    attempts=(row.get("attempts") or 0) + 1,
+                    started_at=started_at,
+                    result=shadow_result,
+                )
+                return
+            await self.engine.succeed(
+                job_id, result, expected_version=expected_version
+            )
+            if webhooks_spec:
+                await self._fire_webhook(
+                    webhooks_spec,
+                    status="success",
+                    job_id=job_id,
+                    kind=row["kind"],
+                    attempts=(row.get("attempts") or 0) + 1,
+                    started_at=started_at,
+                    result=result,
+                )
+            if chain_rest:
+                await self._enqueue_chain_tail(
+                    chain_rest, previous_job_id=job_id, previous_result=result
+                )
+        except asyncio.TimeoutError:
+            attempts = (row.get("attempts") or 0) + 1
+            max_attempts = row.get("max_attempts", 3)
+            age = self._age_seconds(row)
+            give_up_age = age is not None and retry_policy.should_give_up(age)
+            if attempts >= max_attempts or give_up_age:
+                await self.engine.timeout(job_id, expected_version=expected_version)
+                await self._fire_webhook(
+                    webhooks_spec,
+                    status="timeout",
+                    job_id=job_id,
+                    kind=row["kind"],
+                    attempts=attempts,
+                    started_at=started_at,
+                    result={"error": "timeout"},
+                )
+            else:
+                await self.engine.retry(job_id, delay=retry_policy.delay(attempts))
+        except asyncio.CancelledError:
+            current = asyncio.current_task()
+            cancelled_by_drain = (
+                self._releasing_on_shutdown
+                and current is not None
+                and current.cancelling() > 0
+            )
+            if cancelled_by_drain:
+                await self.engine.retry(job_id, delay=0)
+            else:
+                await self.engine.cancel(job_id)
+            return
+        except OptimisticLockError:
+            return
+        except Exception as exc:
+            attempts = (row.get("attempts") or 0) + 1
+            age = self._age_seconds(row)
+            give_up_age = age is not None and retry_policy.should_give_up(age)
+            if attempts >= row.get("max_attempts", 3) or give_up_age:
+                fail_result = {
+                    "error": repr(exc),
+                    **({"reason": "age_exhausted"} if give_up_age else {}),
+                }
+                await self.engine.fail(
+                    job_id, fail_result, expected_version=expected_version
+                )
+                await self._fire_webhook(
+                    webhooks_spec,
+                    status="failed",
+                    job_id=job_id,
+                    kind=row["kind"],
+                    attempts=attempts,
+                    started_at=started_at,
+                    result=fail_result,
+                )
+            else:
+                await self.engine.retry(job_id, delay=retry_policy.delay(attempts))
+
     async def _execute_row(self, row: dict[str, Any]) -> None:
+        if self._fast_path:
+            await self._execute_row_traced(row)
+            return
         with restore_trace_context(row.get("payload") or {}):
             with _trace_span(
                 "pyjobkit.execute",
@@ -446,25 +644,20 @@ class Worker:
                     job_id,
                 )
         chain_rest = raw_payload.get(CHAIN_PAYLOAD_KEY) or []
-        payload = {
-            k: v
-            for k, v in raw_payload.items()
-            if k not in (
-                SHADOW_PAYLOAD_KEY,
-                RETRY_POLICY_PAYLOAD_KEY,
-                WEBHOOK_PAYLOAD_KEY,
-                TAGS_PAYLOAD_KEY,
-                TRACE_CONTEXT_PAYLOAD_KEY,
-                CHAIN_PAYLOAD_KEY,
-            )
-        }
-        ctx = self.engine.make_ctx(job_id, is_shadow=is_shadow)
-        expected_version = row.get("version")
-        lease_lost = asyncio.Event()
-        lease_task = asyncio.create_task(
-            self._extend_loop(job_id, expected_version, lease_lost)
+        _strip = (
+            SHADOW_PAYLOAD_KEY,
+            RETRY_POLICY_PAYLOAD_KEY,
+            WEBHOOK_PAYLOAD_KEY,
+            TAGS_PAYLOAD_KEY,
+            TRACE_CONTEXT_PAYLOAD_KEY,
+            CHAIN_PAYLOAD_KEY,
         )
-        cancel_task: asyncio.Task[None] | None = None
+        if raw_payload and any(k in raw_payload for k in _strip):
+            payload = {k: v for k, v in raw_payload.items() if k not in _strip}
+        else:
+            payload = raw_payload
+        ctx = self._ctx_for(job_id, is_shadow=is_shadow)
+        expected_version = row.get("version")
         started_at = perf_counter()
         self._log_state(
             "job.started",
@@ -477,6 +670,26 @@ class Worker:
         bucket = self._buckets.get(row["kind"])
         if bucket is not None:
             await bucket.acquire()
+        if not self.watch_leases and self.cancel_poll_s <= 0:
+            await self._execute_unwatched(
+                row,
+                job_id=job_id,
+                executor=executor,
+                payload=payload,
+                ctx=ctx,
+                expected_version=expected_version,
+                is_shadow=is_shadow,
+                webhooks_spec=webhooks_spec,
+                chain_rest=chain_rest,
+                retry_policy=retry_policy,
+                started_at=started_at,
+            )
+            return
+        lease_lost = asyncio.Event()
+        lease_task = asyncio.create_task(
+            self._extend_loop(job_id, expected_version, lease_lost)
+        )
+        cancel_task: asyncio.Task[None] | None = None
         try:
             await self.engine.mark_running(job_id, self.worker_id)
             timeout = row.get("timeout_s") or 300
@@ -488,12 +701,13 @@ class Worker:
 
             async def _watch_cancel() -> None:  # pragma: no cover - timing-dependent
                 while True:
-                    await asyncio.sleep(self.poll_interval)
+                    await asyncio.sleep(self.cancel_poll_s)
                     if await ctx.is_cancelled():
                         exec_task.cancel()
                         return
 
-            cancel_task = asyncio.create_task(_watch_cancel())
+            if self.cancel_poll_s > 0:
+                cancel_task = asyncio.create_task(_watch_cancel())
             async with asyncio.timeout(timeout):
                 done, _ = await asyncio.wait(
                     {exec_task, lease_watch}, return_when=asyncio.FIRST_COMPLETED
@@ -815,6 +1029,9 @@ class Worker:
     async def _wait_for_drain(self) -> None:
         self._stop.set()
         self._releasing_on_shutdown = True
+        if self._inbox is not None:
+            await self._drain_pool()
+            return
         try:
             if self.stop_timeout is None:  # pragma: no cover - unbounded shutdown is unusual
                 await self._active_jobs_zero.wait()
@@ -848,6 +1065,61 @@ class Worker:
                 if not self._active_jobs_zero.is_set():  # pragma: no cover - drain races
                     await self._active_jobs_zero.wait()
                 self._stopped.set()
+
+    async def _drain_pool(self) -> None:
+        inbox = self._inbox
+        self._inbox = None
+        slots = list(self._tasks)
+        live = [t for t in slots if not t.done()]
+        if inbox is None or not live:
+            self._stopped.set()
+            return
+        # TaskGroup cancellation already cancelled slots; don't enqueue
+        # sentinels into a queue nobody is reading.
+        if any(t.cancelled() for t in live):
+            await asyncio.gather(*live, return_exceptions=True)
+            self._stopped.set()
+            return
+        n_slots = self.max_concurrency
+        try:
+            async with asyncio.timeout(self.stop_timeout):
+                for _ in range(n_slots):
+                    await inbox.put(None)
+                results = await asyncio.gather(*live, return_exceptions=True)
+                for result in results:
+                    if isinstance(result, asyncio.CancelledError):
+                        logger.info("Task cancelled during shutdown")
+                    elif isinstance(result, Exception):  # pragma: no cover
+                        logger.warning(
+                            "Task raised during shutdown: %s",
+                            result,
+                            exc_info=result,
+                        )
+        except TimeoutError:
+            logger.error(
+                "Worker shutdown timed out after %.2fs; %d tasks may still be running",
+                self.stop_timeout,
+                len(self._tasks),
+            )
+            for task in list(self._tasks):
+                task.cancel()
+            if self._tasks:
+                await asyncio.gather(*self._tasks, return_exceptions=True)
+        finally:
+            if not self._active_jobs_zero.is_set():  # pragma: no cover
+                await self._active_jobs_zero.wait()
+            self._stopped.set()
+
+    def _ctx_for(self, job_id: UUID, *, is_shadow: bool) -> Any:
+        if not self._fast_path:
+            return self.engine.make_ctx(job_id, is_shadow=is_shadow)
+        ctx = self._cached_ctx
+        if ctx is None:
+            ctx = self.engine.make_ctx(job_id, is_shadow=is_shadow)
+            self._cached_ctx = ctx
+        ctx.job_id = job_id
+        ctx.is_shadow = is_shadow
+        return ctx
 
     async def check_health(self) -> dict[str, Any]:
         try:
