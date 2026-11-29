@@ -92,6 +92,74 @@ def test_retry_resets_scheduled_for_and_status(tmp_path):
     _run(_go())
 
 
+def test_retry_from_running_releases_lease(tmp_path):
+    """Worker retries while status is still running; SQL must honour that."""
+
+    async def _go():
+        from uuid import uuid4
+
+        engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'rr.db'}")
+        async with engine.begin() as conn:
+            await conn.run_sync(metadata.create_all)
+        backend = SQLBackend(engine, prefer_pg_skip_locked=False, lease_ttl_s=30)
+        jid = await backend.enqueue(
+            kind="echo",
+            payload={},
+            scheduled_for=datetime.now(timezone.utc) - timedelta(seconds=2),
+        )
+        worker = uuid4()
+        claimed = await backend.claim_batch(worker, limit=1)
+        assert claimed
+        await backend.mark_running(jid, worker)
+        await backend.retry(jid, delay=0)
+        rec = await backend.get(jid)
+        assert rec["status"] == "queued"
+        assert rec["leased_by"] is None
+        assert rec["lease_until"] is None
+        await engine.dispose()
+
+    _run(_go())
+
+
+def test_retry_from_queued_clears_lease_for_kind_filter(tmp_path):
+    async def _go():
+        from uuid import uuid4
+
+        engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'rq.db'}")
+        async with engine.begin() as conn:
+            await conn.run_sync(metadata.create_all)
+        backend = SQLBackend(engine, prefer_pg_skip_locked=False, lease_ttl_s=30)
+        jid = await backend.enqueue(
+            kind="echo",
+            payload={},
+            scheduled_for=datetime.now(timezone.utc) - timedelta(seconds=2),
+        )
+        await backend.claim_batch(uuid4(), limit=1)
+        await backend.retry(jid, delay=0)
+        rec = await backend.get(jid)
+        assert rec["status"] == "queued"
+        assert rec["leased_by"] is None
+        await engine.dispose()
+
+    _run(_go())
+
+
+def test_retry_does_not_revive_terminal_jobs(tmp_path):
+    async def _go():
+        engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'rt.db'}")
+        async with engine.begin() as conn:
+            await conn.run_sync(metadata.create_all)
+        backend = SQLBackend(engine, prefer_pg_skip_locked=False)
+        jid = await backend.enqueue(kind="echo", payload={})
+        await backend.succeed(jid, {"ok": True})
+        await backend.retry(jid, delay=0)
+        rec = await backend.get(jid)
+        assert rec["status"] == "success"
+        await engine.dispose()
+
+    _run(_go())
+
+
 def test_reap_expired_finalises_orphaned_leases(tmp_path):
     async def _go():
         engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'reap.db'}")
@@ -279,6 +347,42 @@ def test_retry_with_backoff_retries_then_succeeds(tmp_path):
         )
         assert result == "ok"
         assert calls["n"] == 2
+        await engine.dispose()
+
+    _run(_go())
+
+
+def test_worker_retry_after_exception_on_sql(tmp_path):
+    """Exception path must requeue on SQL, not leave the job running."""
+
+    async def _go():
+        from pyjobkit import Engine, Worker
+        from pyjobkit.contracts import Executor
+
+        engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'wr.db'}")
+        async with engine.begin() as conn:
+            await conn.run_sync(metadata.create_all)
+        backend = SQLBackend(engine, prefer_pg_skip_locked=False, lease_ttl_s=30)
+
+        class _Boom(Executor):
+            kind = "boom"
+
+            async def run(self, *, job_id, payload, ctx):
+                raise RuntimeError("transient")
+
+        kit = Engine(backend=backend, executors=[_Boom()])
+        jid = await kit.enqueue(
+            kind="boom",
+            payload={},
+            max_attempts=3,
+            retry_policy="fixed:60",
+            scheduled_for=datetime.now(timezone.utc) - timedelta(seconds=2),
+        )
+        worker = Worker(kit, poll_interval=0.01, retry_policy="fixed:60")
+        await asyncio.wait_for(worker.run(once=True), timeout=5)
+        rec = await backend.get(jid)
+        assert rec["status"] == "queued", rec
+        assert rec["leased_by"] is None
         await engine.dispose()
 
     _run(_go())

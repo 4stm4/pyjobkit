@@ -332,7 +332,7 @@ class SQLBackend(QueueBackend):
             await session.execute(
                 update(JobTasks)
                 .where(JobTasks.c.id == str(job_id))
-                .where(JobTasks.c.status == "failed")
+                .where(JobTasks.c.status.in_(["queued", "running", "failed"]))
                 .values(
                     status="queued",
                     scheduled_for=retry_at,
