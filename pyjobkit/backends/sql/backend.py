@@ -187,6 +187,7 @@ class SQLBackend(QueueBackend):
             WITH picked AS (
                 SELECT id FROM job_tasks
                 WHERE status='queued' AND scheduled_for <= NOW()
+                  AND (lease_until IS NULL OR lease_until <= NOW())
                 ORDER BY priority ASC, created_at ASC
                 LIMIT :limit
                 FOR UPDATE SKIP LOCKED

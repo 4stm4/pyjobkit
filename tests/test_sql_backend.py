@@ -197,6 +197,7 @@ def test_sql_backend_claim_pg_executes_sql(monkeypatch) -> None:
                 return False
 
             async def execute(self, sql, params=None):
+                self.sql = str(getattr(sql, "text", sql))
                 self.params = params
                 return DummyResult(rows)
 
@@ -208,6 +209,9 @@ def test_sql_backend_claim_pg_executes_sql(monkeypatch) -> None:
         result = await backend._claim_pg(uuid4(), limit=1)
         assert result == rows
         assert dummy_session.commits == 1
+        # Leased rows must stay out of the candidate pool after commit;
+        # SKIP LOCKED only covers the in-transaction window.
+        assert "lease_until" in dummy_session.sql
 
     asyncio.run(_run())
 
