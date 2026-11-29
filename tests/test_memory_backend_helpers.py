@@ -31,6 +31,22 @@ def test_count_all_clear() -> None:
     asyncio.run(_run())
 
 
+def test_queue_depth_ignores_future_scheduled_jobs() -> None:
+    async def _run() -> None:
+        from datetime import datetime, timedelta, timezone
+
+        backend = MemoryBackend()
+        await backend.enqueue(kind="x", payload={})
+        await backend.enqueue(
+            kind="x",
+            payload={},
+            scheduled_for=datetime.now(timezone.utc) + timedelta(hours=1),
+        )
+        assert await backend.queue_depth() == 1
+
+    asyncio.run(_run())
+
+
 def test_memory_backend_reexported_at_top_level() -> None:
     import pyjobkit
 

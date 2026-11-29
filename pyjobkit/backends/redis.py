@@ -286,7 +286,14 @@ class RedisBackend(QueueBackend):
         return int(n)
 
     async def queue_depth(self) -> int:
-        return int(await self._client.zcard(QUEUE_KEY))
+        now = time.time()
+        ids = await self._client.zrange(QUEUE_KEY, 0, -1)
+        depth = 0
+        for jid in ids:
+            ts = await self._client.hget(_job_key(jid), "scheduled_for_ts")
+            if ts is None or float(ts) <= now:
+                depth += 1
+        return depth
 
     async def check_connection(self) -> None:
         await self._client.ping()

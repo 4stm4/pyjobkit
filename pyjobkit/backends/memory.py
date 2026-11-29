@@ -264,7 +264,12 @@ class MemoryBackend(QueueBackend):
 
     async def queue_depth(self) -> int:
         async with self._lock:
-            return sum(1 for job in self._jobs.values() if job.status == "queued")
+            now = datetime.now(UTC)
+            return sum(
+                1
+                for job in self._jobs.values()
+                if job.status == "queued" and job.scheduled_for <= now
+            )
 
     async def check_connection(self) -> None:
         return None

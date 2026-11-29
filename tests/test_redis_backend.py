@@ -75,6 +75,14 @@ class _FakeRedis:
     async def zcard(self, key: str):
         return len(self.zsets.get(key, {}))
 
+    async def zrange(self, key: str, start: int, end: int):
+        items = sorted(self.zsets.get(key, {}).items(), key=lambda kv: kv[1])
+        if end == -1:
+            slice_end = None
+        else:
+            slice_end = end + 1
+        return [member for member, _ in items[start:slice_end]]
+
     async def set(self, key: str, value: str):
         self.strings[key] = value
         return True
@@ -196,9 +204,16 @@ def test_redis_backend_extend_lease_and_version_check(fake_client: _FakeRedis) -
 
 def test_redis_backend_queue_depth_and_close(fake_client: _FakeRedis) -> None:
     async def _run() -> None:
+        from datetime import datetime, timedelta, timezone
+
         backend = RedisBackend("redis://fake")
         await backend.enqueue(kind="echo", payload={})
         await backend.enqueue(kind="echo", payload={})
+        await backend.enqueue(
+            kind="echo",
+            payload={},
+            scheduled_for=datetime.now(timezone.utc) + timedelta(hours=1),
+        )
         assert await backend.queue_depth() == 2
         await backend.check_connection()
         await backend.close()
