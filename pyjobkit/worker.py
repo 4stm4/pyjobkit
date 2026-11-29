@@ -118,6 +118,7 @@ class Worker:
         self._active_jobs = 0
         self._active_jobs_zero = asyncio.Event()
         self._active_jobs_zero.set()
+        self._releasing_on_shutdown = False
         self._validate_configuration()
         self._claim_limit = min(self.batch, self.max_concurrency)
         if self.batch > self.max_concurrency:
@@ -229,11 +230,17 @@ class Worker:
                         task = tg.create_task(self._run_row(row))
                         self._tasks.add(task)
                         task.add_done_callback(self._tasks.discard)
+                # Drain while the TaskGroup is still active so stop_timeout
+                # can cancel in-flight _run_row tasks. After this block
+                # __aexit__ only waits for already-finished children.
+                await self._wait_for_drain()
         except asyncio.CancelledError:
+            self._stop.set()
             raise
         finally:
             try:
-                await self._wait_for_drain()
+                if not self._stopped.is_set():
+                    await self._wait_for_drain()
             finally:
                 self._stopped.set()
 
@@ -592,13 +599,36 @@ class Worker:
                     )
             return
         except asyncio.CancelledError:
-            self._log_state(
-                "job.cancelled",
-                job_id=job_id,
-                status="cancelled",
-                started_at=started_at,
+            user_cancelled = False
+            try:
+                user_cancelled = await ctx.is_cancelled()
+            except Exception:  # pragma: no cover - defensive
+                pass
+            current = asyncio.current_task()
+            cancelled_by_drain = (
+                self._releasing_on_shutdown
+                and current is not None
+                and current.cancelling() > 0
             )
-            await self.engine.cancel(job_id)
+            if user_cancelled or not cancelled_by_drain:
+                self._log_state(
+                    "job.cancelled",
+                    job_id=job_id,
+                    status="cancelled",
+                    started_at=started_at,
+                )
+                await self.engine.cancel(job_id)
+            else:
+                # Worker is draining; put the job back on the queue so
+                # another process can finish it instead of losing it.
+                self._log_state(
+                    "job.released",
+                    job_id=job_id,
+                    status="queued",
+                    started_at=started_at,
+                    reason="shutdown",
+                )
+                await self.engine.retry(job_id, delay=0)
             return
         except OptimisticLockError as exc:
             self._log_state(
@@ -764,6 +794,7 @@ class Worker:
 
     async def _wait_for_drain(self) -> None:
         self._stop.set()
+        self._releasing_on_shutdown = True
         try:
             if self.stop_timeout is None:  # pragma: no cover - unbounded shutdown is unusual
                 await self._active_jobs_zero.wait()

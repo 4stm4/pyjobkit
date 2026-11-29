@@ -190,3 +190,36 @@ def test_heartbeat_loop_swallows_callback_exception(
         assert any("on_heartbeat callback raised" in r.message for r in caplog.records)
 
     asyncio.run(_go())
+
+
+def test_shutdown_timeout_releases_in_flight_job() -> None:
+    async def _go():
+        backend = MemoryBackend()
+
+        class _Slow(Executor):
+            kind = "slow"
+
+            async def run(self, *, job_id, payload, ctx):
+                await asyncio.sleep(60)
+                return {}
+
+        engine = Engine(backend=backend, executors=[_Slow()])
+        jid = await engine.enqueue(kind="slow", payload={})
+        worker = Worker(engine, poll_interval=0.01, stop_timeout=0.05)
+        task = asyncio.create_task(worker.run())
+        for _ in range(50):
+            rec = await backend.get(jid)
+            if rec["status"] == "running":
+                break
+            await asyncio.sleep(0.02)
+        else:  # pragma: no cover - defensive
+            worker.request_stop()
+            await asyncio.wait_for(task, timeout=2)
+            raise AssertionError("job never started")
+        worker.request_stop()
+        await asyncio.wait_for(task, timeout=2)
+        rec = await backend.get(jid)
+        assert rec["status"] == "queued"
+        assert rec["leased_by"] is None
+
+    asyncio.run(_go())
