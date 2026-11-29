@@ -49,6 +49,26 @@ def test_scheduler_uses_idempotency_key_per_slot() -> None:
     asyncio.run(_run())
 
 
+def test_scheduler_slots_match_across_instances_sharing_a_clock() -> None:
+    """Two schedulers with the same wall clock must collapse to one row."""
+
+    async def _run() -> None:
+        backend = MemoryBackend()
+        engine = Engine(backend=backend, executors=[_Noop()])
+        fake = {"now": 10_000.0}
+        clock = lambda: fake["now"]  # noqa: E731
+        a = Scheduler(engine, clock=clock)
+        b = Scheduler(engine, clock=clock)
+        a.every("10s", name="probe", kind="noop")
+        b.every("10s", name="probe", kind="noop")
+        fake["now"] = 10_010.0
+        await a.tick()
+        await b.tick()
+        assert await backend.count() == 1
+
+    asyncio.run(_run())
+
+
 # #9 scheduler failures emit metric and do not advance next_run -----------
 
 

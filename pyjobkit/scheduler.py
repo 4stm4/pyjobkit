@@ -83,7 +83,10 @@ class Scheduler:
 
     def __init__(self, engine: Engine, *, clock: Callable[[], float] | None = None) -> None:
         self.engine = engine
-        self._clock = clock or time.monotonic
+        # Wall clock so idempotency slots are comparable across processes
+        # after a leader handover. Inject a monotonic clock in tests if
+        # you need a pause-safe interval timer without slot sharing.
+        self._clock = clock or time.time
         self._entries: dict[str, _Entry] = {}
 
     def every(
@@ -134,7 +137,9 @@ class Scheduler:
                 continue
             # Time-bucket the idempotency key so racing schedulers (e.g.
             # during a leader handover) cannot enqueue the same slot twice.
-            slot = int(entry.next_run // entry.interval.total_seconds())
+            # Bucket by the shared clock, not by this process's next_run
+            # (which is an offset from whenever this instance started).
+            slot = int(now // entry.interval.total_seconds())
             kwargs = dict(entry.enqueue_kwargs)
             kwargs.setdefault("idempotency_key", f"scheduler:{entry.name}:{slot}")
             try:

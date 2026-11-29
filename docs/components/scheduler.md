@@ -37,10 +37,11 @@ run on process start.
 ## Idempotency under HA
 
 Every tick stamps the enqueue with
-`idempotency_key=f"scheduler:{name}:{slot}"` where `slot` is the
-integer time bucket. Two schedulers racing on the same slot
-(typically right after a leader handover) collapse to a single
-backend row via the UNIQUE constraint on `idempotency_key`.
+`idempotency_key=f"scheduler:{name}:{slot}"` where `slot` is
+`int(wall_clock // interval)`. The default clock is `time.time()` so
+two processes after a leader handover land on the same bucket.
+Colliding enqueues collapse to a single backend row via the UNIQUE
+constraint on `idempotency_key`.
 
 ## Failure handling
 
