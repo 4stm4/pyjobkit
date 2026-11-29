@@ -313,12 +313,81 @@ class Worker:
 
         await self._pump_claims(once=once, dispatch=_dispatch)
 
+    def _packed_handlers(self) -> tuple[Callable, Callable] | None:
+        """Optional backend.claim_packed + executor.run_n fast path."""
+
+        claim = getattr(self.engine.backend, "claim_packed", None)
+        if not callable(claim):
+            return None
+        ex_map = getattr(self.engine, "executors", None)
+        if not ex_map:
+            ex_map = getattr(self.engine, "_executors", None) or {}
+        values = ex_map.values() if isinstance(ex_map, dict) else ex_map
+        for ex in values:
+            run_n = getattr(ex, "run_n", None)
+            if callable(run_n):
+                return claim, run_n
+        return None
+
+    async def _run_packed(
+        self,
+        tg: asyncio.TaskGroup,
+        *,
+        once: bool,
+        claim_packed: Callable,
+        run_n: Callable,
+    ) -> None:
+        """Claim packed slots in C and run a batch of jobs in one call."""
+
+        async def _slot() -> None:
+            limit = max(self._claim_limit, 128)
+            try:
+                while not self._stop.is_set():
+                    n = claim_packed(limit)
+                    if not n:
+                        if once:
+                            return
+                        if self._stop.is_set():
+                            return
+                        await asyncio.sleep(0)
+                        continue
+                    self._increment_active()
+                    try:
+                        result = run_n(n)
+                        if asyncio.iscoroutine(result):
+                            await result
+                    finally:
+                        self._decrement_active()
+            except asyncio.CancelledError:
+                return
+
+        for _ in range(self.max_concurrency):
+            task = tg.create_task(_slot())
+            self._tasks.add(task)
+            task.add_done_callback(self._tasks.discard)
+
+        if once:
+            while not self._stop.is_set():
+                if all(t.done() for t in list(self._tasks)):
+                    break
+                await asyncio.sleep(self.poll_interval)
+        else:
+            await self._stop.wait()
+
     async def _run_pooled(self, tg: asyncio.TaskGroup, *, once: bool) -> None:
         """Long-lived slots instead of one Task per job.
 
         Short unwatched jobs otherwise spend more time in TaskGroup
         bookkeeping than in the executor.
         """
+
+        packed = self._packed_handlers()
+        if packed is not None:
+            claim_packed, run_n = packed
+            await self._run_packed(
+                tg, once=once, claim_packed=claim_packed, run_n=run_n
+            )
+            return
 
         inbox: asyncio.Queue[Any] = asyncio.Queue(maxsize=self.max_concurrency * 2)
         self._inbox = inbox

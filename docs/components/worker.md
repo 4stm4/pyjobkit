@@ -43,6 +43,11 @@ await worker.run()
 await worker.run(once=True)
 ```
 
+If the backend exposes `claim_packed` and an executor exposes `run_n`
+(as `PackedRingBackend` does), the unwatched worker claims packed
+slots in C and skips per-job dicts. Redis / SQL workers never take
+that path. SHA and other job bodies stay in the executor.
+
 As an async context manager:
 
 ```python

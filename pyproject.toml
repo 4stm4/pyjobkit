@@ -41,4 +41,6 @@ pyjobkit = [
     "backends/sql/alembic.ini",
     "backends/sql/migrations/env.py",
     "backends/sql/migrations/versions/*.py",
+    "native/*.c",
+    "native/*.h",
 ]

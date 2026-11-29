@@ -10,6 +10,12 @@
   one ``ExecContext`` per worker.
 * ``Engine.succeed`` / ``Engine.fail`` pass a ``dict`` result through
   without copying it.
+* Optional in-process ``PackedRingBackend``: C11 atomic ring of packed
+  ``(id, kind, payload pointer)`` slots. Opt-in via
+  ``Engine(backend=PackedRingBackend())`` after
+  ``python -m pyjobkit.native``. ``SQLBackend``,
+  ``RedisBackend``, and ``MemoryBackend`` are unchanged. SHA and other
+  job bodies stay in the executor.
 
 ## 1.0.0b2 - 2026-11-29
 

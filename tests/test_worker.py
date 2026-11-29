@@ -569,3 +569,44 @@ def test_worker_unwatched_pool_once_drains_without_per_job_tasks(monkeypatch) ->
         assert backend.extended == []
 
     asyncio.run(_run())
+
+
+def test_worker_packed_claim_runs_n_once() -> None:
+    class _PackedBackend(_Backend):
+        def __init__(self) -> None:
+            super().__init__()
+            self.left = 10
+
+        def claim_packed(self, limit: int) -> int:
+            k = min(limit, self.left)
+            self.left -= k
+            return k
+
+    class _PackedExecutor:
+        kind = "hash"
+
+        def __init__(self) -> None:
+            self.got = 0
+
+        def run_n(self, n: int) -> None:
+            self.got += n
+
+        async def run(self, *, job_id, payload, ctx):
+            return {}
+
+    async def _run() -> None:
+        exe = _PackedExecutor()
+        backend = _PackedBackend()
+        worker = Worker(
+            _Engine(backend, [exe]),  # type: ignore[arg-type]
+            max_concurrency=2,
+            batch=4,
+            poll_interval=0.01,
+            watch_leases=False,
+            cancel_poll_s=0,
+        )
+        await asyncio.wait_for(worker.run(once=True), timeout=1)
+        assert exe.got == 10
+        assert backend.left == 0
+
+    asyncio.run(_run())

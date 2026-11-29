@@ -1,2 +1,5 @@
 .DS_Store
 *.pyc
+pyjobkit/native/libjobring.so
+pyjobkit/native/libjobring.dylib
+pyjobkit/native/jobring.dll

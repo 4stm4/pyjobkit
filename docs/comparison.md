@@ -70,6 +70,11 @@ uses the same hardware; collapsing the Python loop is the win. The
 jump from ~60k to ~300k jobs/s came from the slot pool in `Worker`,
 not from more assembly.
 
+The library itself may compile an optional packed job ring
+(``PackedRingBackend``, C11 atomics). Redis and SQL backends do not
+use it. There is no handwritten assembly in pyjobkit, and no SHA
+implementation in the wheel.
+
 ## When something else is probably better
 
 * **A durable broker at extreme fan-out.** Redis-backed Celery / RQ /

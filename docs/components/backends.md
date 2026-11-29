@@ -3,7 +3,8 @@
 A backend stores jobs and answers `claim_batch` / state-transition
 queries on behalf of the `Worker`. All backends conform to the
 `pyjobkit.contracts.QueueBackend` ABC (see
-`pyjobkit/contracts.py`). Three are shipped today.
+`pyjobkit/contracts.py`). Four are shipped today. Redis, SQL, and
+memory are unchanged by the optional native ring.
 
 ## MemoryBackend
 
@@ -145,6 +146,29 @@ compatible with `fakeredis` and similar test doubles).
 least one production user. The schema and key prefixes may change
 between minor releases; pin the version in production if you depend
 on it.
+
+## PackedRingBackend (optional native)
+
+In-process packed ring: each slot is `(id, kind, payload pointer)` in
+C11 atomics (`python -m pyjobkit.native`). It does **not**
+replace Redis or Postgres. Pass it explicitly:
+
+```python
+from pyjobkit.backends.ring import PackedRingBackend
+
+backend = PackedRingBackend(cap=1 << 16)
+engine = Engine(backend=backend, executors=[...])
+```
+
+This is a fire-and-forget queue, not a job store: claimed slots are
+gone, `get` raises, leases and retries are no-ops. Pair it with
+`Worker(..., watch_leases=False, cancel_poll_s=0)`. If the executor
+also implements `run_n`, the worker claims packed slots in C and
+skips per-job dicts. SHA-256 and other job bodies stay in the
+executor; they are not part of pyjobkit.
+
+If the `.so` / `.dylib` is missing, `PackedRingBackend()` raises and
+every other backend keeps working.
 
 ## Writing a custom backend
 
