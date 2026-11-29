@@ -244,7 +244,11 @@ class SQLBackend(QueueBackend):
                 res = await session.execute(stmt)
                 if res.rowcount:
                     await session.commit()
-                    picked.append(row)
+                    claimed = dict(row)
+                    claimed["leased_by"] = str(worker_id)
+                    claimed["lease_until"] = lease_until
+                    claimed["version"] = (row["version"] or 0) + 1
+                    picked.append(claimed)
                 else:
                     await session.rollback()
             return picked

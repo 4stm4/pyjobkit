@@ -386,3 +386,35 @@ def test_worker_retry_after_exception_on_sql(tmp_path):
         await engine.dispose()
 
     _run(_go())
+
+
+def test_worker_succeeds_on_sql_with_claimed_version(tmp_path):
+    async def _go():
+        from pyjobkit import Engine, Worker
+        from pyjobkit.contracts import Executor
+
+        engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'ws.db'}")
+        async with engine.begin() as conn:
+            await conn.run_sync(metadata.create_all)
+        backend = SQLBackend(engine, prefer_pg_skip_locked=False, lease_ttl_s=30)
+
+        class _Ok(Executor):
+            kind = "ok"
+
+            async def run(self, *, job_id, payload, ctx):
+                return {"ok": True}
+
+        kit = Engine(backend=backend, executors=[_Ok()])
+        jid = await kit.enqueue(
+            kind="ok",
+            payload={},
+            scheduled_for=datetime.now(timezone.utc) - timedelta(seconds=2),
+        )
+        worker = Worker(kit, poll_interval=0.01)
+        await asyncio.wait_for(worker.run(once=True), timeout=5)
+        rec = await backend.get(jid)
+        assert rec["status"] == "success", rec
+        assert rec["result"] == {"ok": True}
+        await engine.dispose()
+
+    _run(_go())

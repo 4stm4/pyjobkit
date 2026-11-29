@@ -95,6 +95,11 @@ def test_sql_backend_claim_generic_handles_contention() -> None:
         worker = uuid4()
         rows = await backend.claim_batch(worker, limit=1)
         assert rows and rows[0]["id"] == job
+        stored = await backend.get(job)
+        # Claimed row must carry the post-update version so the worker's
+        # expected_version matches on succeed / extend_lease.
+        assert rows[0]["version"] == stored["version"]
+        assert stored["leased_by"] is not None
         # No queued rows -> claim returns []
         assert await backend.claim_batch(worker, limit=1) == []
 
@@ -158,7 +163,7 @@ def test_sql_backend_finish_conflict_raises_optimistic_lock_error(caplog) -> Non
         job = await backend.enqueue(kind="alpha", payload={}, priority=1, scheduled_for=when)
         worker = uuid4()
         rows = await backend.claim_batch(worker, limit=1)
-        expected_version = rows[0]["version"] + 1
+        expected_version = rows[0]["version"]
 
         await backend.succeed(job, {"ok": True}, expected_version=expected_version)
         with caplog.at_level(logging.WARNING):
