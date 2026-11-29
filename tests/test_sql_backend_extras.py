@@ -302,6 +302,31 @@ def test_enqueue_many_bulk_insert(tmp_path):
     _run(_go())
 
 
+def test_sql_enqueue_returns_existing_id_for_idempotency_key(tmp_path):
+    async def _go():
+        engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'idemp.db'}")
+        async with engine.begin() as conn:
+            await conn.run_sync(metadata.create_all)
+        backend = SQLBackend(engine, prefer_pg_skip_locked=False)
+        first = await backend.enqueue(
+            kind="echo", payload={"n": 1}, idempotency_key="same"
+        )
+        second = await backend.enqueue(
+            kind="echo", payload={"n": 2}, idempotency_key="same"
+        )
+        assert first == second
+        rec = await backend.get(first)
+        assert rec["payload"] == {"n": 1}
+        # Cross-batch enqueue_many must also collapse to the existing id.
+        many = await backend.enqueue_many(
+            [{"kind": "echo", "payload": {"n": 3}, "idempotency_key": "same"}]
+        )
+        assert many == [first]
+        await engine.dispose()
+
+    _run(_go())
+
+
 def test_retry_with_backoff_eventually_raises(tmp_path):
     async def _go():
         from sqlalchemy.exc import DBAPIError

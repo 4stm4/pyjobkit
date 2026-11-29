@@ -71,8 +71,8 @@ ids = await backend.enqueue_many([
 
 A single `INSERT ... VALUES (...), (...)` round trip. Duplicate
 `idempotency_key` inside the batch raises `ValueError` before any
-row is inserted; cross-batch collisions surface as the underlying
-driver's `IntegrityError`.
+row is inserted; cross-batch collisions return the existing job id
+(same contract as `enqueue`).
 
 ### `SKIP LOCKED`
 

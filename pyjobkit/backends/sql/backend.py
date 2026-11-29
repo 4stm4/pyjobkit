@@ -11,7 +11,7 @@ from uuid import UUID, uuid4
 
 from sqlalchemy import func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
-from sqlalchemy.exc import DBAPIError
+from sqlalchemy.exc import DBAPIError, IntegrityError
 
 from .schema import JobTasks
 from ...contracts import OptimisticLockError, QueueBackend
@@ -70,8 +70,17 @@ class SQLBackend(QueueBackend):
             timeout_s=timeout_s,
         )
         async with self.sessionmaker() as session:
-            await session.execute(JobTasks.insert().values(**values))
-            await session.commit()
+            try:
+                await session.execute(JobTasks.insert().values(**values))
+                await session.commit()
+            except IntegrityError:
+                await session.rollback()
+                if idempotency_key is None:
+                    raise
+                existing = await self._id_for_idempotency_key(session, idempotency_key)
+                if existing is None:
+                    raise
+                return existing
         return job_id
 
     async def enqueue_many(self, jobs: Iterable[dict]) -> list[UUID]:
@@ -81,9 +90,9 @@ class SQLBackend(QueueBackend):
         Every spec is validated up front (presence of ``kind``,
         no duplicate ``idempotency_key`` within the batch) so the
         method either inserts the whole batch atomically or raises
-        before touching the database. Cross-batch idempotency
-        collisions surface as the underlying driver's
-        ``IntegrityError`` - the existing rows are not overwritten.
+        before touching the database.         Cross-batch idempotency collisions return the existing job id
+        (same contract as :meth:`enqueue`) rather than raising
+        ``IntegrityError``.
         """
 
         specs = list(jobs)
@@ -124,9 +133,35 @@ class SQLBackend(QueueBackend):
                 )
             )
         async with self.sessionmaker() as session:
-            await session.execute(JobTasks.insert(), rows)
-            await session.commit()
+            try:
+                await session.execute(JobTasks.insert(), rows)
+                await session.commit()
+            except IntegrityError:
+                await session.rollback()
+                # Fall back to per-row insert so colliding keys resolve
+                # to the existing id instead of aborting the batch.
+                ids = []
+                for spec in specs:
+                    kwargs = dict(spec)
+                    kwargs.setdefault("payload", {})
+                    ids.append(await self.enqueue(**kwargs))
+                return ids
         return ids
+
+    async def _id_for_idempotency_key(
+        self, session, idempotency_key: str
+    ) -> UUID | None:
+        row = (
+            await session.execute(
+                select(JobTasks.c.id).where(
+                    JobTasks.c.idempotency_key == idempotency_key
+                )
+            )
+        ).first()
+        if row is None:
+            return None
+        value = row.id
+        return UUID(value) if isinstance(value, str) else value
 
     async def get(self, job_id: UUID) -> dict:
         async with self.sessionmaker() as session:
