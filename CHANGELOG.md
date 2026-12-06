@@ -33,6 +33,12 @@ slot pool, SHA-256 × 10) processed ~159 billion jobs at ~298k
 jobs/s with no restarts, no OOM, and a flat RSS. That path is
 in-process credits, not SQL / Redis.
 
+### Operations
+
+* Release and CI workflows install the extras the test suite actually
+  uses (``sqlite``, ``redis``, ``fastapi``, ``metrics``) so a bare
+  ``pip install .`` cannot fail the tag gate on missing drivers.
+
 ## 1.0.0b2 - 2026-11-29
 
 Reliability and security hardening after a full-library review.

@@ -43,8 +43,8 @@ jobs:
       - name: Install dependencies (with Postgres extras)
         run: |
           python -m pip install --upgrade pip
-          pip install .[pg]
-          pip install pytest psycopg2-binary alembic
+          pip install ".[pg,sqlite]"
+          pip install pytest alembic
       - name: Apply migrations
         run: pyjobkit-migrate --dsn "$PYJOBKIT_TEST_DSN" up
       - name: Run integration / backend tests
