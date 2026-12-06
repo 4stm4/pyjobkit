@@ -1,8 +1,10 @@
 # Pyjobkit 1.0 - announcement
 
-We are excited to announce **Pyjobkit 1.0**: a backend-agnostic, async-first
-job processing toolkit for Python. The 1.0 release marks the point where
-the public API surface is frozen and follows Semantic Versioning.
+We are excited to announce **Pyjobkit 1.0** (PyPI **1.0.1**): a
+backend-agnostic, async-first job processing toolkit for Python. The
+1.0 release marks the point where the public API surface is frozen and
+follows Semantic Versioning. Install `pyjobkit==1.0.1`; the May 2026
+`1.0.0` wheel came from a mistyped tag and is not this release.
 
 ## What is Pyjobkit?
 
@@ -78,10 +80,10 @@ Pyjobkit is a good fit when:
 - You want first-class typed APIs and observability built in.
 - You prefer explicit, inspectable retry semantics over opaque kwargs.
 
-If you need million-jobs-per-minute throughput on a single instance,
-or rich workflow primitives like Celery's canvas, other libraries will
-serve you better. See `docs/comparison.md` for a head-to-head with
-Celery, RQ, and Dramatiq.
+The in-process unwatched path can sustain hundreds of thousands of
+jobs/s on a Raspberry Pi 5; durable SQL / Redis backends will not.
+If you need Celery-style canvas (groups, chords, links), other
+libraries will serve you better. See `docs/comparison.md`.
 
 ## What 1.0 means
 

@@ -26,7 +26,7 @@ help you decide whether Pyjobkit's trade-offs match your project.
 | Pluggable executors | **Yes** (`Executor` ABC, entry points) | Tasks are functions; "executors" map to pools | Jobs are callables | Actors |
 | Wire format | JSON in your SQL row | Pickle / JSON / msgpack | Pickle | JSON / Pickle |
 | In-process throughput (see below) | **~270–310k jobs/s** on a Pi 5 | Redis no-op ~0.8–1.7k/s | Redis no-op ~0.1–0.4k/s | Redis no-op ~1.8–4.9k/s |
-| Production maturity | Early / focused (v1.0.0b2) | Battle-tested, very large surface area | Battle-tested, simple | Mature, smaller community |
+| Production maturity | 1.0 (API frozen, focused surface) | Battle-tested, very large surface area | Battle-tested, simple | Mature, smaller community |
 
 ## When Pyjobkit is a good fit
 
@@ -52,7 +52,7 @@ cost, not a bake-off.
 
 | System | Jobs / s | Hardware | What was measured |
 |---|---|---|---|
-| **Pyjobkit 1.0.0b2** (unwatched slot pool, 4 processes) | **~270–310k** | Raspberry Pi 5, 4× Cortex-A76 | SHA-256 × 10 per job, ARM SHA-256 crypto in the executor, in-memory credits, `watch_leases=False`, `cancel_poll_s=0`. Dashboard: sibling [pyjobkit-loadtest](https://github.com/4stm4/pyjobkit-loadtest). |
+| **Pyjobkit 1.0.1** (unwatched slot pool, 4 processes) | **~270–310k** (soak ~298k) | Raspberry Pi 5, 4× Cortex-A76 | SHA-256 × 10 per job, ARM SHA-256 crypto in the executor, in-memory credits, `watch_leases=False`, `cancel_poll_s=0`. Six-day soak: ~159 billion jobs, no leaks. Dashboard: sibling [pyjobkit-loadtest](https://github.com/4stm4/pyjobkit-loadtest). |
 | Dramatiq (threads) | ~4.9k | MacBook Pro 14" M2 Pro, Redis | 20 000 no-op jobs, 10 workers ([Steven Yue, 2024](https://stevenyue.com/blogs/exploring-python-task-queue-libraries-with-load-test)) |
 | Celery (threads) | ~1.7k | same bench | same |
 | RQ | ~0.4k | same bench | same |
@@ -138,6 +138,7 @@ recording the executor's return value. Executors can branch on
 
 ## Versioning
 
-Pyjobkit currently sits at `1.0.0b2`. Public API surface is annotated and
-re-exported from the package root; breaking changes will be called out
-in the changelog per `docs/stability.md`.
+Pyjobkit 1.0.1 is the first supported 1.0 on PyPI. Public API surface
+is annotated and re-exported from the package root; breaking changes
+require a 2.0 and are called out in the changelog per
+`docs/stability.md`.

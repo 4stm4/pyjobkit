@@ -1,12 +1,12 @@
 # Pyjobkit
 
-[![Version](https://img.shields.io/badge/version-1.0.0b2-blue.svg)](https://pypi.org/project/pyjobkit/)
+[![Version](https://img.shields.io/badge/version-1.0.1-blue.svg)](https://pypi.org/project/pyjobkit/)
 [![Coverage](https://img.shields.io/endpoint?url=https://gist.githubusercontent.com/4stm4/99574c3e4a5b6f3890c375bde7e1f0cd/raw/coverage-summary.json)](https://github.com/4stm4/pyjobkit/actions)
 [![Python Version](https://img.shields.io/badge/python-3.13%2B-blue.svg)](https://www.python.org/downloads/release/python-3130/)
 
 Pyjobkit is a backend-agnostic toolkit for building reliable asynchronous job processing systems. It provides an `Engine` facade for enqueueing work, a cooperative asyncio `Worker`, a set of executor contracts, and pluggable queue backends so you can adapt the runtime to your infrastructure with minimal glue code.
 
-**1.0.0b2** hardens the production path after a full-library review: claims honour leases on every backend, expired work is requeued until `max_attempts`, shutdown drain releases in-flight jobs instead of cancelling them, and executors / webhooks / metrics reject unsafe defaults. See [CHANGELOG.md](CHANGELOG.md) for the full list.
+**1.0.1** is the first supported 1.0 on PyPI (the May 2026 `1.0.0` upload came from a mistyped tag). The public API is frozen under SemVer. Claims honour leases on every backend, expired work is requeued until `max_attempts`, shutdown drain releases in-flight jobs instead of cancelling them, unwatched workers run on a slot pool, and executors / webhooks / metrics reject unsafe defaults. See [CHANGELOG.md](CHANGELOG.md).
 
 ## Features
 - **Backends** - SQL (`SQLBackend`, Postgres / MySQL / SQLite via SQLAlchemy) for production, `MemoryBackend` for tests, optional `RedisBackend` (preview). Optional in-process `PackedRingBackend` (C11 atomic ring; compile with `python -m pyjobkit.native`) for unwatched throughput; Redis / SQL are unchanged. All implement the same `QueueBackend` ABC. Claims honour `lease_until` (including Postgres `SKIP LOCKED`); `enqueue` with an `idempotency_key` returns the existing job id.

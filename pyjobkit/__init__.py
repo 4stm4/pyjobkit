@@ -14,7 +14,7 @@ from .retry import (
 )
 from .types import FailureReason, JobRecord, JobResult, JobStatus, LogStream
 
-__version__ = "1.0.0b2"
+__version__ = "1.0.1"
 
 __all__ = [
     "Engine",

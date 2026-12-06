@@ -1,27 +1,16 @@
+# Publishing is owned by release.yml (tests, then twine, then GitHub
+# Release). This workflow used to race it on every `v*` tag, and its
+# `v*` glob also matched the mistyped `v.1.0.0` tag that published
+# the May 2026 1.0.0 wheel. Left disabled on purpose.
+
 name: Publish to PyPI
 
 on:
-  push:
-    tags:
-      - 'v*'
+  workflow_dispatch:
 
 jobs:
-  build-and-publish:
-    if: github.repository == '4stm4/pyjobkit'
+  skipped:
+    if: false
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.11'
-      - name: Install build tools
-        run: pip install build twine
-      - name: Build package
-        run: python -m build
-      - name: Publish to PyPI
-        env:
-          TWINE_USERNAME: __token__
-          TWINE_PASSWORD: ${{ secrets.PYPI_TOKEN }}
-        run: twine upload dist/*
+      - run: echo "use the release workflow"

@@ -1,18 +1,20 @@
 # Tag-triggered release pipeline (issue #79).
 #
-# On every `v*` tag push:
+# On every `v<digit>*` tag push (`v1.0.1`, `v1.0.0b2`, …):
 # 1. Run the full test suite to gate the release.
 # 2. Build sdist + wheel with `python -m build`.
 # 3. Upload to PyPI using the project-scoped token.
-# 4. Create / update a GitHub Release with the section of
-#    CHANGELOG.md matching the tag.
+# 4. Create / update a GitHub Release with CHANGELOG.md.
+#
+# The glob is `v[0-9]*` so a mistyped tag like `v.1.0.0` cannot
+# publish. This is the only workflow that uploads to PyPI.
 
 name: release
 
 on:
   push:
     tags:
-      - 'v*'
+      - 'v[0-9]*'
 
 permissions:
   contents: write

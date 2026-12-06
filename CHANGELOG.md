@@ -1,6 +1,17 @@
 
 ## Unreleased
 
+## 1.0.1 - 2026-12-06
+
+First supported 1.0 on PyPI. The May 2026 ``1.0.0`` upload came from
+a mistyped tag (``v.1.0.0``) and predates the 1.0.0b1 / 1.0.0b2
+review; that version cannot be overwritten. Install with
+``pip install pyjobkit==1.0.1`` (or just ``pip install pyjobkit``
+once this is the latest stable).
+
+Includes everything in 1.0.0b1 and 1.0.0b2, plus the unwatched
+throughput path.
+
 ### Performance
 
 * Unwatched workers (`watch_leases=False` and `cancel_poll_s=0`) run
@@ -16,6 +27,11 @@
   ``python -m pyjobkit.native``. ``SQLBackend``,
   ``RedisBackend``, and ``MemoryBackend`` are unchanged. SHA and other
   job bodies stay in the executor.
+
+A six-day soak on a Raspberry Pi 5 (4 worker processes, unwatched
+slot pool, SHA-256 × 10) processed ~159 billion jobs at ~298k
+jobs/s with no restarts, no OOM, and a flat RSS. That path is
+in-process credits, not SQL / Redis.
 
 ## 1.0.0b2 - 2026-11-29
 

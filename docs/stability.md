@@ -1,7 +1,8 @@
 # Stability policy (1.0)
 
-Starting with **Pyjobkit 1.0.0** the public API surface is frozen
-according to [Semantic Versioning](https://semver.org).
+Starting with **Pyjobkit 1.0** (PyPI **1.0.1**) the public API
+surface is frozen according to
+[Semantic Versioning](https://semver.org).
 
 ## What is public
 
